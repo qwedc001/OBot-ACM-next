@@ -46,6 +46,17 @@ def test_sessions_isolate_private_users_apps_groups_and_expire_after_valid_move(
     assert store.get(B) is store.get(private) is None
 
 
+def test_channels_with_matching_local_ids_do_not_expose_another_guilds_code(games):
+    first = replace(A, scene=SceneRef("qq", "app", SceneKind.CHANNEL, "channel", "guild-a"))
+    second = replace(first, actor=ROOT, scene=replace(first.scene, guild_id="guild-b"))
+    turn = games.start_code(first)
+    assert "没有进行" in games.stop_code(second).caption
+    assert games.codes.get(first) and not games.codes.get(second)
+    lock = games.delivery(first, turn)
+    assert lock is not games.delivery(second, turn)
+    assert lock is games.delivery(replace(first, actor=ROOT), turn)
+
+
 def test_interval_repeated_start_limits_and_exact_win(games):
     for _ in range(100):
         game = Interval.start(games.rng)

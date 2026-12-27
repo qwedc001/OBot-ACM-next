@@ -4,21 +4,21 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from time import monotonic
 
-from ..contracts import RequestContext, SceneKind
+from ..contracts import RequestContext, SceneKind, SceneRef
 
 IDLE_SECONDS = 30 * 60
 
 
-def scene_key(context: RequestContext) -> tuple[str, str]:
+def scene_key(context: RequestContext) -> tuple[SceneRef, str]:
     # A direct-message scene can stand for a whole guild on some platforms.
     shared = context.scene.kind in {SceneKind.GROUP, SceneKind.CHANNEL}
-    return context.scene.key, "" if shared else context.actor.identity_key
+    return context.scene, "" if shared else context.actor.identity_key
 
 
 class Sessions[T]:
     def __init__(self, clock=monotonic, capacity=1024):
         self.clock, self.capacity = clock, capacity
-        self._games: OrderedDict[tuple[str, str], tuple[float, T]] = OrderedDict()
+        self._games: OrderedDict[tuple[SceneRef, str], tuple[float, T]] = OrderedDict()
 
     def get(self, context: RequestContext) -> T | None:
         now = self.clock()
