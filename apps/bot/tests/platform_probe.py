@@ -179,9 +179,13 @@ async def main():
             if not expect_reply:
                 assert len(bot.deliveries) == before
                 return event, None
-            if text == "/help" and len(bot.deliveries) > before + 1:
+            if text.startswith("/help text") or (text == "/help" and len(bot.deliveries) > before + 1):
                 sent = [msg for _, _, msg in bot.deliveries[before:]]
-                assert all(part.is_text() for msg in sent for part in msg)
+                assert sent and all(part.is_text() for msg in sent for part in msg)
+                if text.startswith("/help text"):
+                    query = text.removeprefix("/help text").strip()
+                    expected = await services.catalog.help_text(command_check(bot, event), query)
+                    assert tuple(msg.extract_plain_text() for msg in sent) == text_chunks(expected)
                 return event, ProbeMessage([part for msg in sent for part in msg])
             assert len(bot.deliveries) == before + 1
             return event, bot.deliveries[-1][2]
@@ -260,9 +264,14 @@ async def main():
                 text_bot, ProbeEvent(id="board-image-unavailable", text="/board today", user_id="member")
             )
             assert "不支持图片" in text_bot.deliveries[-1][2].extract_plain_text()
-            await handle_event(text_bot, ProbeEvent(id="text-module", text="/help fun", user_id="member"))
-            module = text_bot.deliveries[-1][2]
-            assert "/fun.hitokoto" in module.extract_plain_text() and all(part.is_text() for part in module)
+            module_event = ProbeEvent(id="text-module", text="/help fun", user_id="member")
+            before = len(text_bot.deliveries)
+            await handle_event(text_bot, module_event)
+            module_pages = [msg for _, _, msg in text_bot.deliveries[before:]]
+            expected = await services.catalog.help_text(command_check(text_bot, module_event), "fun")
+            assert "/fun.hitokoto" in expected
+            assert tuple(msg.extract_plain_text() for msg in module_pages) == text_chunks(expected)
+            assert all(part.is_text() for msg in module_pages for part in msg)
             from unittest.mock import AsyncMock, patch
 
             with patch.object(
