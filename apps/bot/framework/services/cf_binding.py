@@ -9,6 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..clients.codeforces import CodeforcesClient
+from ..clients.http import UpstreamError
 from ..contracts import RequestContext
 from ..models import CFBinding, CFBindingLog, CFBindingPending
 from .base import Service
@@ -84,7 +85,10 @@ class CFBindingService(Service):
             return False, f"Codeforces 账号 [{handle}] 已被其他用户绑定。", None
 
         # 3. Verify handle exists on CF
-        exists = await self.cf_client.check_user_exists(handle)
+        try:
+            exists = await self.cf_client.check_user_exists(handle)
+        except (UpstreamError, TimeoutError):
+            return False, "暂时无法核对 Codeforces 账号，请稍后重试。", None
         if not exists:
             return False, f"Codeforces 账号 [{handle}] 不存在，请检查输入拼写。", None
 

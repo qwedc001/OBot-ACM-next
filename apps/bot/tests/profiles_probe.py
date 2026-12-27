@@ -29,8 +29,10 @@ async def main():
             log_level="ERROR",
         )
         from framework.catalog import catalog
+        from framework.clients.reply import DeliveryFailed
         from framework.config import Settings
         from framework.integration.lifecycle import install_lifecycle
+        from framework.messages import Message
         from framework.migrate import upgrade
         from framework.runtime import configure_services
 
@@ -157,6 +159,18 @@ async def main():
                 ):
                     assert "/cf standing" in await request("/help text cf", "member")
                     assert "/nk standing-name" in await request("/help text nk", "private")
+                    send = services.clients.reply.send
+
+                    async def reject_image(message, **kwargs):
+                        if isinstance(message, Message):
+                            raise DeliveryFailed(status_code=400)
+                        return await send(message, **kwargs)
+
+                    with patch.object(services.clients.reply, "send", side_effect=reject_image) as delivery:
+                        assert await request("!cf icon", "private") == services.clients.codeforces.logo_url
+                        assert delivery.await_count == 2
+                    with patch.object(services.clients.reply, "supports", return_value=False):
+                        assert await request("/cf logo", "private") == services.clients.codeforces.logo_url
                     binding = await request("/cf bind", "member")
                     assert "潜力值：800" in binding and "对战数：2" in binding
                     for action in ("status", "stand", "standing", "standings"):

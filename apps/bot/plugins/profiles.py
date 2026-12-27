@@ -8,6 +8,7 @@ from nonebot.plugin import PluginMetadata
 
 from framework.catalog import CommandSpec, catalog
 from framework.clients.atcoder import CONTEST_TYPES
+from framework.clients.reply import DeliveryFailed, UnsupportedContent
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
 from framework.messages import Image, Message, Text
@@ -253,9 +254,12 @@ async def handle_codeforces_standing(services: BotServices, reply: Reply, handle
 @cf.assign("logo")
 async def handle_codeforces_logo(bot: Bot, services: BotServices, reply: Reply):
     url = services.clients.codeforces.logo_url
-    if reply.supports(bot.adapter.get_name(), Image):
+    if not reply.supports(bot.adapter.get_name(), Image):
+        await reply.finish(url)
+    try:
         await reply.finish(Message(Text("[Codeforces] 网站图标"), Image(url)))
-    await reply.finish(url)
+    except (DeliveryFailed, UnsupportedContent):
+        await reply.finish(url)
 
 
 @cf.assign("tags")

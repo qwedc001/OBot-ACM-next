@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from framework.clients.codeforces import CodeforcesClient
+from framework.clients.http import UpstreamError
 from framework.contracts import Actor, RequestContext, SceneKind, SceneRef
 from framework.models import CFBinding, CFBindingLog, CFBindingPending, User
 from framework.services.cf_binding import CFBindingService
@@ -41,6 +42,19 @@ async def test_cf_bind_nonexistent_handle(cf_binding_service, mock_cf_client):
     assert not success
     assert "不存在" in msg
     assert info is None
+
+
+@pytest.mark.parametrize("error", [UpstreamError("private failure"), TimeoutError()])
+async def test_cf_bind_unavailable_preserves_existing_challenge(
+    cf_binding_service, mock_cf_client, database, error
+):
+    ctx = make_context(TEST_USER_ID)
+    _, _, pending = await cf_binding_service.start_binding(ctx, "Alice")
+    mock_cf_client.check_user_exists.side_effect = error
+    success, message, info = await cf_binding_service.start_binding(ctx, "Bob")
+    assert not success and info is None and "暂时无法核对" in message and "private" not in message
+    async with database() as session:
+        assert (await session.get(CFBindingPending, TEST_USER_ID)).token == pending["token"]
 
 
 async def test_cf_bind_lifecycle(cf_binding_service, mock_cf_client, database):
