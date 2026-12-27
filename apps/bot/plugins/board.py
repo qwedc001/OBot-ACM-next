@@ -312,7 +312,8 @@ async def handle_board_rank(
 
 rank_command = template_command(
     CommandSpec(
-        id="cp.rank", plugin_id="cp", name="rank", aliases=("题数排名",), example_alias="题数排名",
+        id="cp.rank", plugin_id="cp", name="rank",
+        aliases=("题数排名", "题数排行", "训练榜单"), example_alias="题数排名",
         summary="查询训练榜单过题数排名（同 /board rank）", usage="/题数排名 [人数 [配置名]]",
         examples=("/题数排名", "/题数排名 20"),
     ),
