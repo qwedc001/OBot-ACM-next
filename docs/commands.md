@@ -59,7 +59,7 @@ Service 不接收整条指令字符串，不解析 `/help text` 或 `board bind`
 
 ## 当前模块
 
-- contests：近日列表、recent、today、detail 各有独立 handler；中文今日比赛别名入口复用同一个列表发送流程。
+- contests 各列表与详情入口复用查询和发送流程。中文今日比赛入口支持关键词和候选序号。超管可用 `/导入比赛` 提交待审单，用 `/比赛推送` 管理当前会话的推送。见[比赛说明](contests.md)。
 - board：bind、confirm、unbind、list、version、push.on、push.off、push.status、push.test、starred、today、yesterday、history、verdict、user.id、user.name 各有独立 handler。
 - debug：根帮助、markdown、button 独立。
 - help：默认图片、text、render 独立；显示参数不再在 HelpService 中解析。

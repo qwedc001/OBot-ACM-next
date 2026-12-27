@@ -23,6 +23,11 @@ class ContestSnapshot:
     items: tuple[Contest, ...]
     warnings: tuple[str, ...]
     now: float
+    failed_sources: tuple[str, ...] = ()
+
+    @property
+    def online_unavailable(self):
+        return set(SOURCES).difference({"manual"}).issubset(self.failed_sources)
 
 
 class ContestsService(Service):
@@ -78,12 +83,13 @@ class ContestsService(Service):
     async def _source(self, source):
         try:
             if source == "manual":
-                return await self.curation.run(self._manual)
-            return await self.cache.get(source, self.clients[source].contests), ()
+                items, warnings = await self.curation.run(self._manual)
+                return items, warnings, None
+            return await self.cache.get(source, self.clients[source].contests), (), None
         except (UpstreamError, StoreError, OSError, ValueError) as error:
             # Do not put response bodies, file paths or arbitrary query text in logs.
             logger.warning("Contest source unavailable: %s (%s)", source, type(error).__name__)
-            return (), (f"{SOURCES[source]}暂时无法获取。",)
+            return (), (f"{SOURCES[source]}暂时无法获取。",), source
 
     async def collect(self, source="all", *, now=None):
         if source not in {*SOURCES, "all"}:
@@ -92,13 +98,19 @@ class ContestsService(Service):
             *(self._source(key) for key in (SOURCES if source == "all" else (source,)))
         )
         return ContestSnapshot(
-            tuple({c.key: c for items, _ in groups for c in items}.values()),
-            tuple(warning for _, warnings in groups for warning in warnings),
+            tuple({c.key: c for items, _, _ in groups for c in items}.values()),
+            tuple(warning for _, warnings, _ in groups for warning in warnings),
             time() if now is None else now,
+            tuple(failed for _, _, failed in groups if failed),
         )
 
     async def listing(self, context, *, today=False, source="all", image_available=True):
         snapshot = await self.collect(source)
+        return await self.render_listing(
+            context.actor, snapshot, today=today, source=source, image_available=image_available
+        )
+
+    async def render_listing(self, actor, snapshot, *, today=False, source="all", image_available=True):
         items = select_contests(snapshot.items, snapshot.now, today=today)
         title = ("今日" if today else "近日") + "算法竞赛"
         if source != "all":
@@ -108,26 +120,30 @@ class ContestsService(Service):
             warnings.append(f"共 {len(items)} 场，列表展示前 60 场；可按平台筛选或查询详情。")
             items = items[:60]
         text = title + "\n" + "\n\n".join(c.text(snapshot.now) for c in items)
-        if not items:
+        if not items and source in snapshot.failed_sources:
+            text += "该比赛来源暂时不可用，请稍后重试。"
+        elif not items and snapshot.online_unavailable:
+            text += "在线比赛来源均不可用，请稍后重试。"
+        elif not items:
             text += "当前成功获取的数据中没有符合条件的比赛。" if warnings else "暂无符合条件的比赛。"
         if warnings:
             text += "\n\n" + "\n".join(warnings)
         if not image_available or not items:
             return text_chunks(text)
         return await self._images(
-            context,
+            actor,
             {"title": title, "now": snapshot.now, "items": [asdict(c) for c in items], "warnings": warnings},
             text,
             title,
         )
 
-    async def _images(self, context, model, fallback, caption):
+    async def _images(self, actor, model, fallback, caption):
         """Shared render/artifact path; links stay clickable in the caption."""
         try:
-            artifacts = await self.renderer.render_pages(context.actor, "contests", model)
+            artifacts = await self.renderer.render_pages(actor, "contests", model)
             messages = []
             for index, artifact in enumerate(artifacts, 1):
-                data = await self.renderer.artifacts.read(context.actor, artifact.id)
+                data = await self.renderer.artifacts.read(actor, artifact.id)
                 label = f"{caption} · {index}/{len(artifacts)}" if len(artifacts) > 1 else caption
                 messages.append(Message(Text(label), Image(data)))
             return tuple(messages)
@@ -135,18 +151,27 @@ class ContestsService(Service):
             logger.warning("Contest image unavailable")
             return text_chunks(fallback + "\n图片暂不可用，已返回文字内容。")
 
-    async def detail(self, context, query, *, image_available=True):
+    async def detail(self, context, query, *, image_available=True, today=False, position=None):
         if not query.strip() or len(query) > 160:
             return ("请输入不超过 160 字的比赛名称、简称或查询标识。",)
         snapshot = await self.collect()
-        candidates, fuzzy = await asyncio.to_thread(search_contests, snapshot.items, query)
-        if not candidates:
+        items = select_contests(snapshot.items, snapshot.now, today=True) if today else snapshot.items
+        candidates, fuzzy = await asyncio.to_thread(search_contests, items, query)
+        if position is not None and candidates:
+            if not 1 <= position <= min(len(candidates), 5):
+                return ("该序号没有对应比赛，请重新查询候选列表。",)
+            candidates = (candidates[position - 1],)
+        if not candidates and snapshot.online_unavailable:
+            text = "在线比赛来源均不可用，请稍后重试。"
+        elif not candidates:
             text = "未找到匹配的比赛，可先使用 /contest 查看近日比赛。"
         elif len(candidates) == 1:
             text = ("近似匹配：\n" if fuzzy else "") + candidates[0].text(snapshot.now)
         else:
+            prefix = "/今日比赛" if today else "/contest detail"
             text = "找到多个相近比赛，请用查询标识选择：\n" + "\n\n".join(
-                f"{c.name} · {format_time(c.start)}\n/contest detail {c.key}" for c in candidates[:5]
+                f"{i}. {c.name} · {format_time(c.start)}\n{prefix} {c.key}"
+                for i, c in enumerate(candidates[:5], 1)
             )
             if len(candidates) > 5:
                 text += "\n仅显示前 5 项，请缩小查询范围。"
@@ -157,7 +182,7 @@ class ContestsService(Service):
             title = "近似匹配的比赛" if fuzzy else "比赛详情"
             caption = f"{title} · {contest.name}" + ("\n" + contest.url if contest.url else "")
             return await self._images(
-                context,
+                context.actor,
                 {
                     "detail": True,
                     "title": title,
