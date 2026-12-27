@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from struct import unpack_from
 
-from ..views.layout import fits
+from ..rendering.limits import fits
 
 
 def main(directory):

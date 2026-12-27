@@ -76,22 +76,26 @@ OBot 自行渲染的图片（如帮助图、资料卡）使用 `backend/framewor
 
 Python 3.12，`takumi-py==0.5.0`。先执行 `git submodule update --init --recursive`，再执行 `uv sync --locked --extra render`。这里使用 [Na1co Sans 6598bdd](https://github.com/Floating-Ocean/na1co-sans/tree/6598bdde1e4db1ea4c310cc224832193f035abd0) 替代旧引擎依赖自带的 OPPOSans。字体按 SIL OFL 1.1 分发，由 `apps/bot/framework/views/assets/na1co-sans` 独立锁定。两种 wheel 均随附 Medium、Bold、Black 三个原始 TTF 和 OFL.txt，绘图不依赖系统字体或 Peeper 的目录。渐变目录来自 Easy-Pixie 0.0.10 随附的 uiGradients，396 项保持原顺序，许可见 `views/assets/GRADIENTS-LICENSE.txt`。
 
+分层参考 Peeper 的模板与展示模型。HTML、CSS 置于 `framework/views/templates/<功能>/`，共用画布、页脚宏和基础样式在 `templates/shared/`。视图映射展示字段、选择版式与分页。`CardRenderer` 组合包内模板、颜色和页脚，确保所有变量自动转义，缺字段时拒绝渲染。`framework/rendering/engine.py` 仅处理字体注册、资源转换、测量和 PNG 输出。
+
 在 `framework/views/` 定义可导入的无状态类。注册和调用仍走 `renderer.register`、`render` / `render_pages`，由调用者按原顺序发送并处理图片不可用时的文字回复。
 
 ```python
-from framework.views.takumi import TakumiBackend, template
+from framework.views.takumi import TakumiBackend, view
 
 
 class NoticeBackend(TakumiBackend):
-    def pages(self, engine, model):
+    def pages(self, renderer, model):
         def body(rows):
-            return template("{% for row in rows %}<p>{{ row }}</p>{% endfor %}", rows=rows)
+            return view("shared/text.html", rows=rows)
 
-        yield from engine.paginate(model["rows"], body, title=model["title"])
+        yield from renderer.paginate(model["rows"], body, title=model["title"])
 ```
 
-单页可直接 `yield engine.card(body, title=...)`。模板和 CSS 由开发者固定，文本通过自动转义的模板变量传入。动态颜色限已校验色值。头像和缩略图用 `engine.image(data, max_side=512)` 预处理，支持 PNG、JPEG、GIF、WebP，输入限 8 MiB 和 4194304 像素，保留透明通道。视图不请求网络。传入纯文本时直接转义，只有 `template` 的返回值作为嵌套模板使用。
+单页可直接 `yield renderer.card(body, title=..., stylesheet="notice/card.css")`。模板和 CSS 由开发者固定，文本通过自动转义的模板变量传入。动态颜色限已校验色值。头像和缩略图用 `renderer.image(data, max_side=512)` 预处理，支持 PNG、JPEG、GIF、WebP，输入限 8 MiB 和 4194304 像素，保留透明通道。视图不请求网络。传入纯文本时直接转义，只有 `view` 的返回值作为嵌套模板使用。
 
 每个任务在独立解释器里创建一个引擎。使用现有 JobQueue 的并发、超时和取消回收，不再排第二次队。测量和绘制共用编译后的文档，页脚参与测量；单页超过 8192 边长或 2400 万像素时按完整条目分页，单条放不下则回退文字。单张 PNG 另受产物字节上限约束。第三方图片沿用独立输出路径。
 
 用 `uv run --locked --extra render pytest -q apps/bot/tests/test_takumi.py apps/bot/tests/test_render_processes.py` 在临时数据库里生成合成中文图片并检查授权、分页、尺寸、队列、超时、取消和失败恢复。
+
+发布包验证使用 `uv build --wheel --out-dir dist` 和 `uv build --wheel --package obot-acm-nonebot --out-dir dist`，再执行 `python apps/bot/tests/check_render_wheels.py dist/obot_acm_*.whl`，逐字节检查模板、字体和许可。

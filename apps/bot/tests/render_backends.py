@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from framework.clients.renderer import RenderedImage
-from framework.views.takumi import TakumiBackend, template
+from framework.views.takumi import TakumiBackend, view
 
 
 class ProbeBackend:
@@ -37,26 +37,17 @@ class ProbeBackend:
 
 
 class CardProbe(TakumiBackend):
-    def pages(self, engine, model):
+    def pages(self, renderer, model):
         if model.get("started"):
             Path(model["started"]).write_text(str(os.getpid()))
             time.sleep(30)
         if model.get("fail"):
             raise RuntimeError(model["fail"])
-        logo = engine.image(model["logo"]) if model.get("logo") else None
+        logo = renderer.image(model["logo"]) if model.get("logo") else None
 
-        def row_body(rows):
-            return template(
-                """{% if logo %}<img src="{{ logo }}" width="96" height="96">{% endif %}
-                   {% for row in rows %}<div style="height:{{ height }}px">{{ row }}</div>{% endfor %}""",
-                logo=logo,
-                rows=rows,
-                height=model.get("height", 70),
-            )
-
-        yield from engine.paginate(
+        yield from renderer.paginate(
             model["rows"],
-            row_body,
+            lambda rows: view("shared/text.html", rows=rows, logo=logo),
             title="渲染回归",
             width=model.get("width", 1172),
         )
