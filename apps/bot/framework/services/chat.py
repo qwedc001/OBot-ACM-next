@@ -29,9 +29,9 @@ _DEFAULT = ("怎么啦？", "我在。", "有什么事吗？")
 MAX_TEXT = 256
 
 
-def interaction_key(ctx: RequestContext) -> tuple[str, str]:
+def interaction_key(ctx: RequestContext) -> tuple[SceneRef, str]:
     shared = ctx.scene.kind in {SceneKind.GROUP, SceneKind.CHANNEL}
-    return ctx.scene.key, "" if shared else ctx.actor.identity_key
+    return ctx.scene, "" if shared else ctx.actor.identity_key
 
 
 def _phonetic(text: str) -> str:
@@ -78,9 +78,9 @@ class ChatService(Service):
     def __init__(self, *, threshold=3, excluded=frozenset(), clock=monotonic, rng=None):
         self.threshold, self.excluded = threshold, excluded
         self.clock, self.rng = clock, rng or Random()
-        self._rooms: OrderedDict[tuple[str, str], _Room] = OrderedDict()
+        self._rooms: OrderedDict[tuple[SceneRef, str], _Room] = OrderedDict()
 
-    def _room(self, key: tuple[str, str], now: float) -> _Room:
+    def _room(self, key: tuple[SceneRef, str], now: float) -> _Room:
         while self._rooms and next(iter(self._rooms.values())).seen <= now - 300:
             self._rooms.popitem(last=False)
         room = self._rooms.setdefault(key, _Room(now))
@@ -94,7 +94,7 @@ class ChatService(Service):
             room.chain.popleft()
         return room
 
-    def allow_addressed(self, key: tuple[str, str]) -> bool:
+    def allow_addressed(self, key: tuple[SceneRef, str]) -> bool:
         now = self.clock()
         room = self._room(key, now)
         if room.addressed > now:
@@ -113,7 +113,7 @@ class ChatService(Service):
         text = " ".join(plain.split())
         if 2 <= len(text) <= MAX_TEXT:
             now = self.clock()
-            self._room((scene.key, ""), now).replies.append((now, hash(text)))
+            self._room((scene, ""), now).replies.append((now, hash(text)))
 
     def repeat(self, scene: SceneRef, author: str, text: str) -> str | None:
         if scene.kind != SceneKind.GROUP or scene.key in self.excluded or len(text) > MAX_TEXT:
@@ -122,7 +122,7 @@ class ChatService(Service):
         if not text or not author:
             return None
         now, digest = self.clock(), hash(text)
-        room = self._room((scene.key, ""), now)
+        room = self._room((scene, ""), now)
         if any(previous == digest for _, previous in room.replies):
             room.chain.clear()
             if room.mimic <= now:

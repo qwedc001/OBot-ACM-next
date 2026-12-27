@@ -13,6 +13,7 @@ from apscheduler.jobstores.base import JobLookupError
 from nonebot.log import logger
 
 from ..clients.reply import DeliveryFailed, ReplyClient
+from ..contracts import SceneRef
 from ..messages import SendTarget
 from .base import Service
 from .chat import interaction_key
@@ -56,11 +57,11 @@ class MCService(Service):
     def __init__(self, reply: ReplyClient, *, rng=None, clock=monotonic, scheduler=None):
         self.reply, self.scheduler = reply, scheduler
         self.rng, self.clock = rng or Random(), clock
-        self.players: OrderedDict[tuple[str, str], Player] = OrderedDict()
-        self.sleeping: dict[tuple[str, str], str] = {}
+        self.players: OrderedDict[tuple[SceneRef, str], Player] = OrderedDict()
+        self.sleeping: dict[tuple[SceneRef, str], str] = {}
 
     def _player(self, ctx):
-        key = (ctx.scene.key, ctx.actor.identity_key)
+        key = (ctx.scene, ctx.actor.identity_key)
         player = self.players.setdefault(key, Player())
         self.players.move_to_end(key)
         if len(self.players) > 2048:
@@ -139,22 +140,32 @@ class MCService(Service):
             return Sleep("[MC-Sleep] " + self.rng.choice(reasons))
         if target is None or len(self.sleeping) >= 256:
             return Sleep("[MC-Sleep] 晚安。")
-        if self.scheduler is None:
-            from nonebot_plugin_apscheduler import scheduler
-
-            self.scheduler = scheduler
-        delay = self.rng.randint(30, 120)
+        # Reserve synchronously, before the initial delivery yields the loop.
         job_id = "mc.wake." + uuid4().hex
-        self.scheduler.add_job(
-            self._wake,
-            "date",
-            run_date=now + timedelta(seconds=delay),
-            id=job_id,
-            args=(key, job_id, target, self.clock() + delay),
-            misfire_grace_time=None,
-        )
         self.sleeping[key] = job_id
         return Sleep("[MC-Sleep] 晚安。", job_id)
+
+    def schedule_wake(self, key, job_id: str, target: SendTarget | None):
+        """Start the delay only after the goodnight message reached its scene."""
+        if not job_id or self.sleeping.get(key) != job_id or target is None:
+            return
+        try:
+            if self.scheduler is None:
+                from nonebot_plugin_apscheduler import scheduler
+
+                self.scheduler = scheduler
+            delay = self.rng.randint(30, 120)
+            self.scheduler.add_job(
+                self._wake,
+                "date",
+                run_date=datetime.now(ZoneInfo("Asia/Shanghai")) + timedelta(seconds=delay),
+                id=job_id,
+                args=(key, job_id, target, self.clock() + delay),
+                misfire_grace_time=None,
+            )
+        except Exception as error:
+            self.sleeping.pop(key, None)
+            logger.warning("MC wake-up scheduling unavailable: {}", type(error).__name__)
 
     async def _wake(self, key, job_id: str, target: SendTarget, due: float):
         if self.sleeping.get(key) != job_id:
@@ -170,6 +181,8 @@ class MCService(Service):
     def cancel(self, key, job_id: str):
         if job_id and self.sleeping.get(key) == job_id:
             self.sleeping.pop(key)
+            if self.scheduler is None:
+                return
             try:
                 self.scheduler.remove_job(job_id)
             except JobLookupError:

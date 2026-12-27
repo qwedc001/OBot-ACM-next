@@ -37,20 +37,24 @@ async def main():
         post = AsyncMock(return_value={"id": "reply"})
         counter = 0
 
-        async def request(text, user="a", *, group="g", public=False, silent=False, robot=False):
-            nonlocal counter
-            counter += 1
+        def message(text, user, group, number, public, robot=False, **extra):
             event_type = GroupMessageCreateEvent if public else GroupAtMessageCreateEvent
-            event = event_type.model_validate(
+            return event_type.model_validate(
                 dict(
-                    id=f"request-{counter}",
+                    id=f"request-{number}",
                     content=text,
                     timestamp="2026-10-12T00:00:00+08:00",
                     author=dict(id=user, member_openid=user, member_role="member", bot=robot),
                     group_id=group,
                     group_openid=group,
+                    **extra,
                 )
             )
+
+        async def request(text, user="a", *, group="g", public=False, silent=False, robot=False):
+            nonlocal counter
+            counter += 1
+            event = message(text, user, group, counter, public, robot)
             before = post.await_count
             await handle_event(bot, event)
             assert post.await_count == before + (0 if silent else 1), (text, before, post.await_count)
@@ -87,14 +91,56 @@ async def main():
                 await request("没有被点名", "a", public=True, silent=True)
                 await request("没有被点名", "b", public=True, silent=True)
                 await request("没有被点名", "c", public=True)
+                # Neither a concurrent burst nor duplicate native event types
+                # can run the same operation more than once.
+                before = post.await_count
+                await asyncio.gather(
+                    *(
+                        handle_event(bot, message("并发复读", str(n % 3), group, n, True))
+                        for n in range(6)
+                        for group in ("left", "right")
+                    )
+                )
+                replies = [call.kwargs["group_openid"] for call in post.await_args_list[before:]]
+                assert sorted(replies) == ["left", "right"]
+                before = post.await_count
+                await handle_event(bot, message("/effect", "a", "dual", 1, True))
+                await asyncio.gather(
+                    *(
+                        handle_event(bot, message("/effect", "a", "dual", 1, public, to_me=True))
+                        for public in (True, False)
+                    )
+                )
+                assert post.await_count == before + 1
+
                 with patch.object(services.mc.rng, "random", return_value=0):
                     assert "晚安" in await request("睡觉去了", group="bed")
                     assert "睡着" in await request("/sleep mc", group="bed")
                     assert len(services.mc.sleeping) == 1
                     assert "晚安" in await request("/sleep joking", group="more")
                     assert len(services.mc.sleeping) == 2
-                    post.side_effect = RuntimeError("synthetic refusal")
-                    await request("/sleep", group="failed")
+                    started, release = asyncio.Event(), asyncio.Event()
+
+                    async def delayed_refusal(**kwargs):
+                        started.set()
+                        await release.wait()
+                        raise RuntimeError("synthetic refusal")
+
+                    post.side_effect = delayed_refusal
+                    pending = asyncio.create_task(request("/sleep", group="failed"))
+                    try:
+                        await asyncio.wait_for(started.wait(), 5)
+                        assert len(services.mc.sleeping) == 3
+                        assert (
+                            sum(
+                                bool(services.mc.scheduler.get_job(job_id))
+                                for job_id in services.mc.sleeping.values()
+                            )
+                            == 2
+                        )
+                    finally:
+                        release.set()
+                        await pending
                     assert len(services.mc.sleeping) == 2
                     post.side_effect = None
                 assert services.telemetry.counts.get("failed", 0) == 0

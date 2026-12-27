@@ -77,6 +77,27 @@ async def test_addressed_keywords_and_cooldown():
         assert await service.keyword("mao") == "喵"
 
 
+def test_guild_id_is_part_of_channel_cooldowns_modes_and_pending_wakeups():
+    first = replace(A, scene=SceneRef("qq", "app", SceneKind.CHANNEL, "channel", "guild-a"))
+    second = replace(first, scene=replace(first.scene, guild_id="guild-b"))
+    chat = ChatService()
+    assert chat.allow_addressed(interaction_key(first))
+    assert chat.allow_addressed(interaction_key(second))
+    assert not chat.allow_addressed(interaction_key(replace(first, actor=ROOT)))
+    rng = Random(0)
+    rng.random = lambda: 0
+    mc = MCService(AsyncMock(), rng=rng)
+    mc.mode(first, "旁观者")
+    assert "不能" in mc.effect(first) and "不能" not in mc.effect(second)
+    mc.mode(first, "生存")
+    target = SendTarget("QQ", "channel", "channel", bot_id="app")
+    first_sleep, second_sleep = mc.sleep(first, target), mc.sleep(second, target)
+    assert first_sleep.job_id and second_sleep.job_id and first_sleep.job_id != second_sleep.job_id
+    mc.cancel(interaction_key(first), first_sleep.job_id)
+    mc.cancel(interaction_key(second), second_sleep.job_id)
+    assert not mc.sleeping
+
+
 def test_modes_effects_and_actor_scene_boundaries():
     now = [1]
     rng = Mock()
@@ -112,32 +133,61 @@ async def test_single_date_job_routes_original_reply_and_cleans_up():
     rng.random = lambda: 0
     reply = AsyncMock()
     mc = MCService(reply, scheduler=scheduler, rng=rng, clock=lambda: now[0])
-    try:
+
+    def delivered():
         result = mc.sleep(A, TARGET)
         assert result.job_id and "晚安" in result.text
+        assert scheduler.get_job(result.job_id) is None
+        mc.schedule_wake(interaction_key(A), result.job_id, TARGET)
+        return result
+
+    async def run_date_job(job):
+        # APScheduler removes a one-shot job when submitting it to its executor.
+        scheduler.remove_job(job.id)
+        await job.func(*job.args)
+
+    try:
+        result = delivered()
         job = scheduler.get_job(result.job_id)
         assert len(scheduler.get_jobs()) == 1
         assert 30 <= job.args[-1] - now[0] <= 120
         assert not mc.sleep(replace(A, actor=ROOT), TARGET).job_id
         assert not mc.sleep(B, None).job_id
         now[0] = job.args[-1]
-        await job.func(*job.args)
+        await run_date_job(job)
         await job.func(*job.args)
         reply.send_to.assert_awaited_once_with("[MC-Sleep] 早上好。", TARGET)
-        stale = scheduler.get_job(mc.sleep(A, TARGET).job_id)
+        stale = scheduler.get_job(delivered().job_id)
         now[0] = stale.args[-1] + 11
-        await stale.func(*stale.args)
+        await run_date_job(stale)
         assert reply.send_to.await_count == 1 and not mc.sleeping
         reply.send_to.side_effect = DeliveryFailed()
-        failed = scheduler.get_job(mc.sleep(A, TARGET).job_id)
-        await failed.func(*failed.args)
+        failed = scheduler.get_job(delivered().job_id)
+        await run_date_job(failed)
         assert not mc.sleeping
-        pending = mc.sleep(A, TARGET)
+        pending = delivered()
+        unsent = mc.sleep(B, TARGET)
         await mc.close()
-        assert not mc.sleeping and not scheduler.get_job(pending.job_id)
+        mc.schedule_wake(interaction_key(B), unsent.job_id, TARGET)
+        assert not mc.sleeping and not scheduler.get_jobs()
+        assert not scheduler.get_job(pending.job_id)
     finally:
         scheduler.shutdown(wait=False)
         await asyncio.sleep(0)
+
+
+def test_failed_wake_scheduling_releases_the_scene():
+    rng = Mock()
+    rng.random.return_value = 0
+    rng.randint.return_value = 30
+    scheduler = Mock()
+    scheduler.add_job.side_effect = RuntimeError("unavailable")
+    service = MCService(AsyncMock(), scheduler=scheduler, rng=rng)
+    result = service.sleep(A, TARGET)
+    assert result.job_id and not service.sleep(A, TARGET).job_id
+    service.schedule_wake(interaction_key(A), result.job_id, TARGET)
+    assert not service.sleeping
+    assert service.sleep(A, TARGET).job_id
 
 
 def test_native_chat_routing():

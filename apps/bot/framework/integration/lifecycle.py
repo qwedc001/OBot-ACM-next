@@ -8,7 +8,7 @@ from nonebot.message import event_preprocessor
 
 from web.app import install_web
 
-from ..contracts import SceneKind
+from ..contracts import SceneKind, SceneRef
 from ..runtime import Services
 from .api import build_internal_router
 from .command_context import observe_delivery
@@ -32,7 +32,7 @@ def install_lifecycle(services: Services) -> None:
     driver.server_app.include_router(build_internal_router(services))
     install_web(driver.server_app, services)
     # Bounded, process-local duplicate suppression, not a durable event ledger.
-    seen: OrderedDict[tuple[str, str, str, str, str], float] = OrderedDict()
+    seen: OrderedDict[tuple[str, str, SceneRef, bool, str], float] = OrderedDict()
 
     @event_preprocessor
     async def receive(bot: Bot, event: Event) -> None:
@@ -42,19 +42,23 @@ def install_lifecycle(services: Services) -> None:
         if platform.sent_by_bot(bot, event):
             raise IgnoredException("Bot-authored message")
         now = time.monotonic()
-        while seen and (next(iter(seen.values())) < now - 120 or len(seen) >= 4096):
+        while seen and next(iter(seen.values())) < now - 120:
             seen.popitem(last=False)
         incoming = platform.normalize(bot, event)
         key = (
             bot.adapter.get_name(),
             bot.self_id,
-            incoming.scene.key,
-            event.get_event_name(),
+            incoming.scene,
+            # An addressed message can arrive under two native event names.
+            # An earlier unaddressed copy must not swallow the actual command.
+            event.is_tome(),
             incoming.event_id,
         )
         if key in seen:
             raise IgnoredException("Duplicate message event")
         seen[key] = now
+        if len(seen) > 4096:
+            seen.popitem(last=False)
         services.telemetry.last_received_at = time.time()
         if incoming.scene.kind == SceneKind.GROUP:
             actor = await services.identities.resolve(incoming.identity)

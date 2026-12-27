@@ -122,12 +122,14 @@ async def send_sleep(bot, context, services, reply, style=None):
         target = replace(route, reply_id=context.event_id, reply_sequence=2)
     except (NotImplementedError, ValueError):
         target = None
+    key = interaction_key(context)
     result = services.mc.sleep(context, target, style)
     try:
         await reply.send(result.text)
     except BaseException:
-        services.mc.cancel(interaction_key(context), result.job_id)
+        services.mc.cancel(key, result.job_id)
         raise
+    services.mc.schedule_wake(key, result.job_id, target)
     await reply.finish()
 
 
