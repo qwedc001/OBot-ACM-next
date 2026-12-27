@@ -5,8 +5,17 @@ body {
   color: {{ "#ffffff" if dark else "#000000d0" }};
   background: {{ "#ffffff" if dark else "#000000" }};
 }
+.icon { display: block; flex: none; background: currentColor; }
+.heading { display: flex; align-items: center; gap: 22px; }
+.heading-name { min-width: 0; }
+.subtitle { font-size: 28px; opacity: .53; margin-top: 4px; }
+.summary { margin-left: auto; padding: 12px 34px; border-radius: 48px; font-size: 30px;
+           background: #00000010; color: #000000b2; flex: none; }
+.columns { display: flex; gap: 192px; }
+.column { display: flex; flex-direction: column; width: 916px; flex: none; }
 .sheet { width: {{ width }}px; padding: 32px; overflow-wrap: anywhere; }
 article {
+  --start: {{ colors[0] }};
   border-radius: 96px;
   padding: 136px 96px 152px;
   background:
@@ -18,7 +27,7 @@ h1 { font-size: 96px; margin-bottom: 108px; }
 h2 { font-size: 52px; }
 h3 { font-size: 36px; font-weight: 700; }
 .tip { display: flex; gap: 12px; align-items: baseline; margin-bottom: 64px; }
-.tip b { font-size: 36px; }
+.tip b { flex: none; white-space: nowrap; font-size: 36px; }
 .tip span { font-size: 28px; line-height: 48px; min-width: 0; }
 footer { margin-top: 108px; }
 .credits {

@@ -1,0 +1,7 @@
+<div class="command">
+  <div class="command-title">
+    <div class="usage">{% for text, kind in parts %}<span class="{{ kind }}">{{ text }}</span>{% endfor %}</div>
+    {% if permission %}<span class="permission">{{ permission }}</span>{% endif %}
+  </div>
+  <div class="description">{% for line in lines %}<p>{{ line }}</p>{% endfor %}</div>
+</div>

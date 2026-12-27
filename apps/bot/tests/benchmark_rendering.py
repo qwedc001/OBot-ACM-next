@@ -9,9 +9,7 @@ import argparse
 import asyncio
 import json
 import statistics
-import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
 import psutil
@@ -23,8 +21,8 @@ from framework.contests import Contest
 from framework.contracts import Actor
 from framework.integration import processes
 from framework.views.contests import ContestBackend
-from framework.views.help import HelpPixieBackend
-from framework.views.profile import ProfilePixieBackend
+from framework.views.help import HelpBackend
+from framework.views.profile import ProfileBackend
 
 
 def workloads():
@@ -102,43 +100,13 @@ class Sink:
         return RenderedImage(data, mime, **metadata)
 
 
-class ThreadRenderer(RenderClient):
-    """Experiment only: no draw lock, same shared backend instances as the old client.
-
-    Run in a disposable interpreter: native drawing libraries may not be thread safe.
-    This does not change the production renderer or its cancellation guarantees.
-    """
-
-    async def _images(self, view, model, multiple):
-        backend = self._views[view]
-
-        def draw():
-            def execute():
-                return (
-                    backend.render_pages(model)
-                    if multiple and hasattr(backend, "render_pages")
-                    else (backend.render(model),)
-                )
-
-            if self.draw_lock:
-                with self.draw_lock:
-                    return execute()
-            return execute()
-
-        return await asyncio.get_running_loop().run_in_executor(self.executor, draw)
-
-
-async def benchmark(workers, count, all_help, mode="process"):
+async def benchmark(workers, count, all_help):
     queue = JobQueue(workers, max(32, count), timeout=120)
-    renderer = (RenderClient if mode == "process" else ThreadRenderer)(queue, Sink())
-    executor = ThreadPoolExecutor(max_workers=workers) if mode != "process" else None
-    if executor:
-        renderer.executor = executor
-        renderer.draw_lock = threading.Lock() if mode == "thread-locked" else None
+    renderer = RenderClient(queue, Sink())
     for key, backend in (
-        ("help", HelpPixieBackend()),
+        ("help", HelpBackend()),
         ("contests", ContestBackend()),
-        ("profile", ProfilePixieBackend()),
+        ("profile", ProfileBackend()),
     ):
         renderer.register(key, backend)
     children, lag, durations = [], [], []
@@ -179,7 +147,7 @@ async def benchmark(workers, count, all_help, mode="process"):
         sizes = await asyncio.gather(*(render(index) for index in range(count)))
         elapsed = time.perf_counter() - started
         return {
-            "mode": mode,
+            "mode": "process",
             "workers": workers,
             "tasks": count,
             "workload": "help" if all_help else "mixed",
@@ -197,8 +165,6 @@ async def benchmark(workers, count, all_help, mode="process"):
         sampling.cancel()
         await asyncio.gather(sampling, return_exceptions=True)
         processes.asyncio.create_subprocess_exec = create
-        if executor:
-            executor.shutdown(wait=True)
 
 
 async def main():
@@ -206,10 +172,9 @@ async def main():
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 4, 8])
     parser.add_argument("--count", type=int, default=8)
     parser.add_argument("--all-help", action="store_true")
-    parser.add_argument("--mode", choices=("process", "thread", "thread-locked"), default="process")
     args = parser.parse_args()
     for workers in args.workers:
-        print(json.dumps(await benchmark(workers, args.count, args.all_help, args.mode)), flush=True)
+        print(json.dumps(await benchmark(workers, args.count, args.all_help)), flush=True)
 
 
 if __name__ == "__main__":

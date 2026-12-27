@@ -240,25 +240,26 @@ def test_native_qq_dispatch():
 
 
 async def test_render_category_pages_and_preview(web):
-    pytest.importorskip("pixie")
-    from framework.views.pickone import PickOneBackend
-
     services, _ = web
     await seed_pickone(services)
+    await services.clients.jobs.start()
     categories = await services.pickone.call(chat.categories)
     cat, items = await services.pickone.preview(context(), "猫")
-    backend = PickOneBackend()
-    pages = await asyncio.to_thread(
-        backend.render_pages,
+    renderer = services.clients.renderer
+    actor = context().actor
+    pages = await renderer.render_pages(
+        actor,
+        "pickone",
         {
             "title": "PickOne · 来只什么",
             "hint": "/来只 类别 [文字]",
-            "items": [dict(categories[0], id="很长的类别名称" * 10, keys=["别名" * 60])] * 13,
+            "items": [dict(categories[0], label="很长的类别名称" * 10, keys=["别名" * 60])] * 13,
         },
     )
     assert len(pages) == 1 and pages[0].width == 3392
-    result = await asyncio.to_thread(
-        backend.render,
+    result = await renderer.render(
+        actor,
+        "pickone",
         {
             "title": cat.id + " · 预览",
             "hint": "/预览来只 cats ID前缀 · 获取原图",
@@ -267,7 +268,7 @@ async def test_render_category_pages_and_preview(web):
         },
     )
     assert result.width == 3392 and result.height < 2500
-    assert result.data.startswith(b"\x89PNG")
+    assert (await renderer.artifacts.read(actor, result.id)).startswith(b"\x89PNG")
 
 
 async def test_ocr_reader_is_lazy_reused_and_off_event_loop(tmp_path, monkeypatch):
@@ -322,3 +323,58 @@ async def test_ocr_scheduler_retries_failure_and_does_not_repeat_empty_result(we
     assert not await services.pickone.call(chat.missing_text)
     await services.pickone.close()
     assert not scheduler.get_job("pickone-ocr")
+
+
+@pytest.mark.parametrize("failure", [ImportError, OSError, ValueError, TimeoutError])
+async def test_sheet_failure_returns_visible_rows_without_leaking_media(failure):
+    renderer = Mock(render_pages=AsyncMock(side_effect=failure("internal diagnostic")))
+    service = PickOneService(None, renderer=renderer)
+    sheet = dict(
+        title="表情包图鉴",
+        hint="/来只 类别",
+        items=[dict(label="猫", command_key="cats", image_count=3)],
+    )
+    result = "".join(await service.sheet(context(), sheet))
+    assert "猫 · 3 只 · /来只 cats" in result and "diagnostic" not in result
+    sheet.update(
+        preview=True,
+        items=[dict(hash_id="aabb", thumbnail=b"hidden", comments=["hidden"], likes=3, pickup_times=4)],
+    )
+    result = "".join(await service.sheet(context(), sheet, image_available=False))
+    assert "aabb" in result and "hidden" not in result and "3 赞" in result
+    renderer.render_pages.assert_awaited_once()
+
+
+def test_large_collection_keeps_sorted_rows_counts_and_colors_across_pages():
+    from framework.views.pickone import PickOneBackend, categories
+    from framework.views.takumi import CardRenderer
+
+    items = [
+        dict(label=f"猫{n:04}", command_key=f"key{n}", keys=["示例"], image_count=n)
+        for n in reversed(range(184))
+    ]
+    entries = list(categories(items))
+    assert entries[0]["count"] == 0 and entries[-1]["percentage"] == 100
+    assert len({entry["ink"] for entry in entries}) > 100
+    renderer = CardRenderer()
+    seen = []
+    original = renderer._engine.prepare
+    drawn = renderer.draw
+    prepared = {}
+
+    def record(markup, width):
+        from lxml import html
+
+        page = original(markup, width)
+        prepared[id(page)] = html.fromstring(markup).xpath("//div[@class='category']/h3/text()")
+        return page
+
+    def draw(page):
+        seen.extend(prepared[id(page)])
+        return drawn(page)
+
+    renderer._engine.prepare = record
+    renderer.draw = draw
+    pages = list(PickOneBackend().pages(renderer, {"items": items}))
+    assert len(pages) > 1 and all(page.width * page.height <= 24_000_000 for page in pages)
+    assert seen == [entry["label"] for entry in entries]

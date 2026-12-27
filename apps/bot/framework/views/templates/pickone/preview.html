@@ -1,0 +1,13 @@
+<div class="grid previews" style="--ink:{{ category.ink }}; --media:{{ category.tint }}1a">
+  {% for row in rows %}
+    {% for item in row %}
+      <div class="preview">
+        <div class="plate">
+          {% if item.image %}<img src="{{ item.image }}">{% else %}<span>缩略图暂不可用</span>{% endif %}
+        </div>
+        <h3>ID: {{ item.hash_id }}</h3>
+        <p>{{ item.summary }}</p>
+      </div>
+    {% endfor %}
+  {% endfor %}
+</div>

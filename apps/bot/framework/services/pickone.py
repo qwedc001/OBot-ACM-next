@@ -7,11 +7,14 @@ from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 
 from ..catalog import CommandSpec
+from ..clients.artifacts import ArtifactUnavailable
 from ..clients.jobs import QueueClosed, QueueFull
 from ..contracts import AccessDenied, Role, SceneKind
 from ..curation.pickone import chat
 from ..curation.pickone.library import LibraryView
+from ..messages import Image
 from ..models import PickOneContext, PickOneLibrary
+from ..responses import text_chunks
 from ..views.pickone import PickOneBackend
 from .base import Service
 from .scene_access import MANAGE, scene_scope
@@ -57,6 +60,32 @@ class PickOneService(Service):
 
     async def in_scene(self, context, operation, *args):
         return await self.curation.run(operation, self.libraries(context), *args)
+
+    async def sheet(self, context, model, *, image_available=True):
+        """Build all pages before replying, so a failed page can fall back without duplicates."""
+        if image_available:
+            try:
+                pages = await self.renderer.render_pages(context.actor, "pickone", model)
+                return [Image(await self.renderer.artifacts.read(context.actor, page.id)) for page in pages]
+            except (
+                ImportError,
+                OSError,
+                ValueError,
+                TimeoutError,
+                QueueClosed,
+                QueueFull,
+                ArtifactUnavailable,
+            ):
+                logger.warning("PickOne sheet unavailable")
+        lines = [model["title"], model["hint"]]
+        for item in model["items"]:
+            if model.get("preview"):
+                lines.append(
+                    f"ID: {item['hash_id']} · {item['likes']} 赞 · {len(item['comments'])} 评 · 提起 {item['pickup_times']} 次"
+                )
+            else:
+                lines.append(f"{item['label']} · {item['image_count']} 只 · /来只 {item['command_key']}")
+        return text_chunks("\n".join(lines))
 
     async def _remember(self, scene, field, value):
         async with self.curation.sessions() as session, session.begin():

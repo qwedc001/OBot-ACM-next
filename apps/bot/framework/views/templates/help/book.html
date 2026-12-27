@@ -1,0 +1,7 @@
+<div class="columns">
+{% for column in columns %}<div class="column">
+  {% for group in column %}<section>{{ group.label }}
+    <div class="commands">{% for id, block in group.commands %}{{ block }}{% endfor %}</div>
+  </section>{% endfor %}
+</div>{% endfor %}
+</div>
