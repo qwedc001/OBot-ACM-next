@@ -10,6 +10,7 @@ class Settings(BaseModel):
     obot_data_dir: Path = Path("data")
     obot_platforms: tuple[str, ...] = ("qq",)
     obot_qq_transport: Literal["configured", "webhook", "websocket"] = "configured"
+    obot_arc_version_url: str | None = None
     obot_http_timeout: float = Field(default=15, gt=0, le=120)
     obot_http_concurrency: int = Field(default=4, ge=1, le=32)
     obot_job_workers: int = Field(default=4, ge=1, le=16)
