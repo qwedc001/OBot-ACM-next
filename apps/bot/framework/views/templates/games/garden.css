@@ -1,0 +1,22 @@
+h1 { margin-bottom: 54px; }
+footer { margin-top: 68px; }
+.stats, .next, .row, .controls { display: flex; align-items: center; }
+.stats, .controls { justify-content: space-between; }
+.stats p { font-size: 26px; margin-bottom: 6px; color: #142a35cb; }
+.next { gap: 32px; }
+.preview .row { gap: 3px; margin-top: 3px; justify-content: flex-end; }
+.preview span { width: 32px; height: 32px; border-radius: 6px; }
+.bud { background: #12664f; }
+.field { border-radius: 24px; background: #122d37; padding: 14px 18px 20px; margin: 32px 0 24px; }
+.field .row { gap: 4px; margin-top: 4px; }
+.field span { flex: 1; text-align: center; color: #e5faf3; font-size: 22px; }
+.labels { padding-bottom: 10px; }
+.cell { height: 38px; border-radius: 6px; }
+.c0 { background: #ffffff19; }
+.c1 { background: #44c79e; }
+.c2 { background: #ffcb70; }
+.c3 { background: #ff8c87; }
+.c4 { background: #83baf5; }
+.c5 { background: #c5a3fc; }
+.c6 { background: #b7dd6c; }
+.controls span { font-size: 26px; }

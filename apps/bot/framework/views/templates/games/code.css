@@ -1,0 +1,18 @@
+h1 { margin-bottom: 56px; }
+footer { margin-top: 64px; }
+.intro, .digits, .row { display: flex; align-items: center; }
+.intro { justify-content: space-between; }
+.digits { gap: 16px; margin: 32px 0 48px; }
+.digits b {
+  flex: 1; background: #122d42; color: #fff;
+  font-size: 80px; line-height: 130px; border-radius: 18px; text-align: center;
+}
+.row { padding: 14px 20px; font-size: 38px; border-top: 1px solid #122d4233; }
+.header { font-size: 28px; color: #152b3fbd; border: 0; }
+.row > * { width: 160px; text-align: center; }
+.row > :first-child { width: 100px; text-align: left; }
+.row .guess { flex: 1; text-align: left; }
+.row b.guess { letter-spacing: 6px; }
+.latest { background: #ffffffad; border-radius: 14px; }
+.a { color: #006552; }
+.b { color: #82410c; }

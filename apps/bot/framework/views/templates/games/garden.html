@@ -1,0 +1,35 @@
+<div class="stats">
+  <div><p>总分</p><h2>{{ score }}</h2></div>
+  <div><p>已种植</p><h2>{{ moves }} 步</h2></div>
+  <div class="next">
+    <div>
+      <p>{{ "待种植" if piece else "本局" }}</p>
+      <h2>{{ name if piece else "结束" }}</h2>
+    </div>
+    {% if piece %}
+    <div class="preview">
+      {% for row in piece %}
+      <div class="row">
+        {% for cell in row %}<span class="{{ 'bud' if cell == '#' else 'gap' }}"></span>{% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+<div class="field">
+  <div class="row labels">
+    {% for col in range(1, columns + 1) %}<span>{{ col }}</span>{% endfor %}
+  </div>
+  {% for row in field %}
+  <div class="row">
+    {% for cell in row %}<span class="cell c{{ cell }}"></span>{% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% if piece %}
+<div class="controls">
+  <b>/tt 旋转次数 起始列</b>
+  <span>{{ "/tt undo 撤销上一步（扣 5 分）" if can_undo else "/tt now 查看花圃" }}</span>
+</div>
+{% endif %}

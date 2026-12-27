@@ -1,0 +1,26 @@
+<div class="intro">
+  <h2>{{ "本局答案" if answer else "猜一个 " ~ length ~ " 位数" }}</h2>
+  <span>已猜 {{ trials }} 次</span>
+</div>
+<div class="digits">
+  {% for digit in digits %}<b>{{ digit }}</b>{% endfor %}
+</div>
+{% if history %}
+<div class="row header">
+  <span>轮次</span>
+  <span class="guess">最近的猜测</span>
+  <span>位置正确</span>
+  <span>位置不同</span>
+</div>
+{% for guess, a, b in history %}
+<div class="row {{ 'latest' if loop.last else '' }}">
+  <span>{{ first + loop.index0 }}</span>
+  <b class="guess">{{ guess }}</b>
+  <b class="a">{{ a }}A</b>
+  <b class="b">{{ b }}B</b>
+</div>
+{% endfor %}
+{% elif not answer %}
+<p>各位数字不重复，首位不为 0。</p>
+<p>发送 /1a2b 数字 开始猜测，/1a2b stop 结束本局。</p>
+{% endif %}
