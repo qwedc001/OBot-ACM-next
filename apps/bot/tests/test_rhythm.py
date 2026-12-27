@@ -131,6 +131,33 @@ async def test_cancelling_a_sheet_stops_at_the_current_native_line(tmp_path, mon
     assert calls == [0, 100]
 
 
+async def test_cancelling_waiter_releases_worker_even_while_another_reader_holds_the_lock(
+    tmp_path, monkeypatch
+):
+    client = OcrClient(tmp_path, enabled=True)
+    started, released = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    read_lines = client._read_lines
+    work = Mock()
+
+    def tracked(*args):
+        loop.call_soon_threadsafe(started.set)
+        try:
+            return read_lines(*args)
+        finally:
+            loop.call_soon_threadsafe(released.set)
+
+    monkeypatch.setattr(client, "_read_lines", tracked)
+    with client._lock:
+        task = asyncio.create_task(client.read_latin_lines(work))
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.wait_for(released.wait(), 2)
+        work.assert_not_called()
+
+
 async def test_ocr_failures_timeout_and_recovery_do_not_reveal_image_contents():
     jobs = JobQueue(workers=1, timeout=0.1)
     ocr = SimpleNamespace(enabled=True, read_latin_lines=AsyncMock())
@@ -190,6 +217,8 @@ async def test_only_originating_c2c_quote_can_be_verified_without_group_id(kind)
     [
         (None, REFERENCE_URL),
         ({"user_openid": "other"}, REFERENCE_URL),
+        ({"user_openid": "synthetic-user", "id": "other"}, REFERENCE_URL),
+        ({"user_openid": "synthetic-user", "member_openid": "group-member"}, REFERENCE_URL),
         ({"user_openid": "synthetic-user"}, None),
         ({"user_openid": "synthetic-user"}, "https://example.com/test.png"),
     ],
@@ -219,9 +248,11 @@ def test_guild_quotes_require_identical_message_channel_and_guild():
     payload = {**data, "message_reference": {"message_id": "ref"}, "reply": quoted}
     assert platform.reply_image_attachments(AtMessageCreateEvent.model_validate(payload)) == (REFERENCE_URL,)
     assert not platform.reply_image_attachments(DirectMessageCreateEvent.model_validate(payload))
-    for field in ("guild_id", "channel_id", "id"):
+    for field in ("guild_id", "channel_id", "id", "src_guild_id"):
         parsed = AtMessageCreateEvent.model_validate({**payload, "reply": {**quoted, field: "other"}})
         assert not platform.reply_image_attachments(parsed)
+    unknown = AtMessageCreateEvent.model_validate({**payload, "src_guild_id": "other"})
+    assert not platform.reply_image_attachments(unknown)
     current = AtMessageCreateEvent.model_validate({**payload, "attachments": [{"url": URL}]})
     assert platform.image_attachments(current) == (URL,)
     assert not platform.reply_image_attachments(current)

@@ -77,10 +77,17 @@ class OcrClient(Client):
                 raise asyncio.CancelledError
             return self._latin_line(line, allowlist)
 
-        with self._lock:
+        # A cancelled waiter must not keep a thread-pool slot for the rest
+        # of another sheet's inference.
+        while not self._lock.acquire(timeout=0.1):
+            if stopped.is_set():
+                raise asyncio.CancelledError
+        try:
             if stopped.is_set():
                 raise asyncio.CancelledError
             return work(recognize)
+        finally:
+            self._lock.release()
 
     async def read_latin_lines(self, work):
         """Run a fixed-layout document's line extraction and OCR in one worker."""

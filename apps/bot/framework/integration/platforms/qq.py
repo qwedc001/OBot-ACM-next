@@ -39,31 +39,33 @@ class QQPlatform(Platform):
             if (
                 event.message_type != 103
                 or not event.message_scene
+                or event.message_scene.source not in ("", "default")
                 or not reply.author
                 or reply.author.bot
                 or reply.author.member_openid
-                or not reply.author.user_openid
+                or (reply.author.id and reply.author.id != event.author.id)
+                or not (reply.author.user_openid or "").strip()
                 or reply.author.user_openid != event.author.user_openid
-                or not reply.msg_idx
+                or not (reply.msg_idx or "").strip()
             ):
                 return ()
-            references = [
-                value.removeprefix("ref_msg_idx=")
-                for value in event.message_scene.ext
-                if value.startswith("ref_msg_idx=")
-            ]
+            # ext can also contain this message's own msg_idx and other metadata.
+            refs = [v for v in event.message_scene.ext if v.startswith("ref_msg_idx=")]
             matches = [item for item in event.msg_elements or () if item.msg_idx == reply.msg_idx]
-            if references != [reply.msg_idx] or len(matches) != 1 or matches[0] is not reply:
+            if refs != [f"ref_msg_idx={reply.msg_idx}"] or len(matches) != 1 or matches[0] is not reply:
                 return ()
         elif isinstance(event, GuildMessageEvent) and not isinstance(event, DirectMessageCreateEvent):
             if (
                 not event.message_reference
-                or not reply.id
+                or not reply.id.strip()
                 or event.message_reference.message_id != reply.id
-                or not reply.channel_id
+                or not reply.channel_id.strip()
                 or reply.channel_id != event.channel_id
-                or not reply.guild_id
+                or not reply.guild_id.strip()
                 or reply.guild_id != event.guild_id
+                # src_guild_id identifies the originating guild of a private message.
+                or event.src_guild_id
+                or reply.src_guild_id
             ):
                 return ()
         else:

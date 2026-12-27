@@ -97,7 +97,7 @@ async def main():
                 download.assert_awaited_once_with(URL, limit=MAX_BYTES)
                 reference = dict(
                     message_type=103,
-                    message_scene={"source": "default", "ext": ["ref_msg_idx=ref"]},
+                    message_scene={"source": "default", "ext": ["ref_msg_idx=ref", "msg_idx=current"]},
                     msg_elements=[
                         dict(
                             content="quoted",
@@ -108,6 +108,9 @@ async def main():
                     ],
                 )
                 assert "50/50" in await request("/arcb50", 2, **reference)
+                reference["message_scene"]["source"] = "ai_search"
+                assert "同场景" in await request("/arcb50", **reference)
+                reference["message_scene"]["source"] = "default"
                 reference["msg_elements"][0]["author"] = {"user_openid": "other"}
                 assert "同场景" in await request("/arcb50", **reference)
                 assert download.await_count == scan.await_count == 2
