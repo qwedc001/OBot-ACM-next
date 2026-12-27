@@ -10,7 +10,7 @@ from ..rendering.engine import Engine, raster_image
 from .footer import CardFooter
 from .gradients import ASSETS, Gradient, pick_gradient
 
-TEMPLATES = Path(__file__).with_name("templates")
+TEMPLATES = Path(__file__).with_name("templates").resolve()
 
 
 @cache

@@ -3,9 +3,11 @@
 import asyncio
 import io
 import os
+import shutil
 import subprocess
 import sys
 from base64 import b64decode
+from importlib.util import module_from_spec, spec_from_file_location
 
 import psutil
 import pytest
@@ -16,6 +18,7 @@ from framework.clients.artifacts import ArtifactClient
 from framework.clients.jobs import JobQueue, QueueFull
 from framework.clients.renderer import RenderClient
 from framework.contracts import AccessDenied
+from framework.views import takumi
 from framework.views.gradients import Gradient, gradients, luminance, pick_gradient
 from framework.views.takumi import CardRenderer, view
 
@@ -88,6 +91,32 @@ def test_escapes_user_data_and_preserves_only_compiled_nested_markup():
 def test_views_reject_missing_or_unsafe_file_names(name):
     with pytest.raises(ValueError):
         view(name)
+
+
+def test_views_resolve_package_and_template_links_but_reject_links_outside(tmp_path):
+    # Import a fresh module through an alias, as in macOS /var -> /private/var.
+    package = tmp_path / "package"
+    package.mkdir()
+    shutil.copyfile(takumi.__file__, package / "takumi.py")
+    alias = tmp_path / "alias"
+    templates = tmp_path / "resources"
+    templates.mkdir()
+    (templates / "text.html").write_text("{{ text }}")
+    (tmp_path / "outside.html").write_text("outside")
+    try:
+        alias.symlink_to(package, target_is_directory=True)
+        (package / "templates").symlink_to(templates, target_is_directory=True)
+        (templates / "escape.html").symlink_to(tmp_path / "outside.html")
+    except OSError:
+        if os.name == "nt":
+            pytest.skip("Windows requires permission to create symlinks")
+        raise
+    spec = spec_from_file_location("framework.views.alias_probe", alias / "takumi.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.view("text.html", text="<test>") == "&lt;test&gt;"
+    with pytest.raises(ValueError, match="Unknown view"):
+        module.view("escape.html")
 
 
 def test_stylesheets_must_be_known_package_css():
