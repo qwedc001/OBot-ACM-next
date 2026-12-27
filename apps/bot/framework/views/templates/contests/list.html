@@ -1,0 +1,7 @@
+{% for symbol, label, columns in sections %}<section>
+ <h2>{{ symbol }}<span>{{ label }}</span></h2>
+ <div class="columns">{% for column in columns %}<div class="column">
+   {% for entry in column %}{{ entry.body }}{% endfor %}
+ </div>{% endfor %}</div>
+</section>{% else %}<h2>最近没有比赛，放松一下吧</h2>{% endfor %}
+{% for warning in warnings %}<p class="warning">{{ warning }}</p>{% endfor %}

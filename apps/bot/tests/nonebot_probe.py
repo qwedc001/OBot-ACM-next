@@ -26,7 +26,7 @@ async def main():
     separator = sys.argv[1] if len(sys.argv) > 1 else "."
     prefix = f"maintenance{separator}"
     render_enabled = (
-        importlib.util.find_spec("pixie") is not None and importlib.util.find_spec("easy_pixie") is not None
+        importlib.util.find_spec("takumi_py") is not None and importlib.util.find_spec("jinja2") is not None
     )
     with tempfile.TemporaryDirectory(prefix="obot-test-") as temporary:
         root = Path(temporary)

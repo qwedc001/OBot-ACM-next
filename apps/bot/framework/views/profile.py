@@ -1,7 +1,9 @@
 """Rating-aware profile view; native drawing stays in the render worker."""
 
-from ..clients.renderer import PixieBackend
 from ..profiles import clean
+from .gradients import Gradient
+from .sections import icon
+from .takumi import TakumiBackend, view
 
 CF_RANKS = (
     (1200, "#808080"),
@@ -23,7 +25,6 @@ NK_RANKS = (
     (float("inf"), "#ff020a"),
 )
 ATC_COLORS = ("#808080", "#804000", "#008000", "#00c0c0", "#0000ff", "#c0c000", "#ff8000", "#ff0000")
-CPC_COLORS = ("#808080", "#804000", "#008000", "#00c0c0", "#0000ff", "#c0c000", "#ff8000", "#ff0000")
 
 
 def profile_accent(platform: str, rating: int | None, rank: str) -> str:
@@ -59,54 +60,50 @@ def profile_accent(platform: str, rating: int | None, rank: str) -> str:
     return next(color for ceiling, color in bands if (rating or 0) < ceiling)
 
 
-class ProfilePixieBackend:
-    @staticmethod
-    def draw(model):
-        from .renderer.bindings import InformationSection
-        from .renderer.pixie.render_user_card import UserCardInfo, UserCardRenderer, UserCardSection
+STYLE = "profile/card.css"
 
+
+class ProfileBackend(TakumiBackend):
+    def pages(self, renderer, model):
         platform = model["platform"]
-        rank = model["rank"]
+        rank = clean(model["rank"], 64)
+        rating = model["rating"]
+        accent = profile_accent(platform, rating, rank).upper()
         if platform == "牛客" and rank in {"ACM", "团队"}:
             rank = next(
                 label
-                for ceiling, label in zip(
-                    (700, 1100, 1500, 2000, 2400, 2800, float("inf")),
-                    ("#灰", "#紫", "#蓝", "#青", "#黄", "#橙", "#红"),
-                    strict=True,
+                for (ceiling, _), label in zip(
+                    NK_RANKS, ("#灰", "#紫", "#蓝", "#青", "#黄", "#橙", "#红"), strict=True
                 )
-                if (model["rating"] or 0) < ceiling
+                if (rating or 0) < ceiling
             )
-        info = UserCardInfo(
-            platform_name="NowCoder" if platform == "牛客" else platform,
+        palette = Gradient(accent, ("#FCFCFC", accent))
+        rating = str(rating) if rating is not None else "Unrated"
+        metrics = [(clean(label, 32), clean(value, 60)) for label, value in model["metrics"][:8]]
+        columns = max(1, len(metrics)) if len(metrics) <= 4 else (3 if len(metrics) % 3 == 0 else 4)
+        metric_width = (1216 - 32 * (columns - 1)) // columns - 80
+        sections = [
+            (clean(section["title"], 32), [clean(line) for line in section["lines"][:5]])
+            for section in model.get("sections", ())[:6]
+        ]
+        if model.get("warnings"):
+            sections.append(("数据提示", [clean(line) for line in model["warnings"][:5]]))
+        body = view(
+            "profile/card.html",
+            symbol=icon(platform, 36),
+            platform="NowCoder" if platform == "牛客" else platform,
             handle=clean(model["handle"], 64),
-            accent_color=profile_accent(platform, model["rating"], model["rank"]),
-            rating=str(model["rating"]) if model["rating"] is not None else "Unrated",
-            rank=clean(rank, 64),
-            rating_note=clean(model.get("rating_note", "")),
-            avatar_data=model.get("avatar"),
+            rating=rating,
+            rank=rank,
+            note=clean(model.get("rating_note", "")),
+            avatar=renderer.optional_image(model.get("avatar"), max_side=352),
             social=[clean(value) for value in model["details"][:6]],
             timeline=[clean(value) for value in model.get("timeline", ())[:4]],
-            metrics=[(clean(label, 32), clean(value, 60)) for label, value in model["metrics"][:8]],
-            sections=[
-                UserCardSection(
-                    title=clean(section["title"], 32),
-                    lines=[clean(line, 140) for line in section["lines"][:5]],
-                )
-                for section in [
-                    *model.get("sections", ())[:6],
-                    *([{"title": "数据提示", "lines": model["warnings"]}] if model.get("warnings") else []),
-                ]
-            ],
+            metrics=metrics,
+            columns=columns,
+            sections=sections,
+            metric_size=renderer.fit_size((value for _, value in metrics), metric_width, 56, 40),
+            rating_size=renderer.fit_size([rating], 520, 168, 108),
+            rank_size=renderer.fit_size([rank], 510, 40, 28),
         )
-        renderer = UserCardRenderer(info)
-        renderer.sections[-1] = InformationSection(width=1216, detail="配色 " + info.accent_color.upper())
-        return renderer.render()
-
-    def render(self, model):
-        import pixie
-
-        try:
-            return PixieBackend(self.draw).render(model)
-        except pixie.PixieError as error:
-            raise ValueError("Profile drawing unavailable") from error
+        yield renderer.card(body, width=1472, gradient=palette, stylesheet=STYLE)
