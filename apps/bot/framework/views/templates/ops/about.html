@@ -1,0 +1,12 @@
+<div class="identity">
+  <h1>OBot</h1>
+  <b class="version">v{{ version }}</b>
+</div>
+<p class="summary">本会话有 {{ count }} 条公开指令</p>
+{% for section in sections %}
+  <div class="entry">
+    <b>{{ section.name }}</b>
+    <span class="total">{{ section.count }} 条</span>
+    <span class="lookup">{{ section.help }}</span>
+  </div>
+{% endfor %}

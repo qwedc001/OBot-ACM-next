@@ -1,0 +1,26 @@
+<h2>{{ summary }}</h2>
+<p class="time">UptimeRobot · 获取于 {{ fetched }}（北京时间）</p>
+{% for monitor in rows %}
+  <section>
+    <div class="headline">
+      <h3>{{ monitor.label }}</h3>
+      <b class="status {{ monitor.tone }}">{{ monitor.status }}</b>
+    </div>
+    {% if monitor.bars %}
+      <div class="history">
+        {% for bar in monitor.bars %}
+          <span class="{{ bar.tone }}" style="height: {{ bar.height }}px;"></span>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="empty">暂无每日可用率记录</p>
+    {% endif %}
+  </section>
+{% endfor %}
+<p class="legend">每日可用率 · 最多展示 30 天</p>
+<div class="keys">
+  <span class="ok"></span>≥ 99%
+  <span class="degraded"></span>95% 至不足 99%
+  <span class="down"></span>低于 95%
+  <span class="missing"></span>无数据
+</div>

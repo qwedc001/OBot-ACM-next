@@ -2,12 +2,14 @@
 
 仅超级管理员可使用 `/git` 与 `/update`，群管理员无权更新代码。
 
+旧身份、场景、版本和外部监测指令，以及配置重载、暂停实例和 stash 的替代操作见[身份与运维说明](operations.md)。
+
 | 指令 | 用途 |
 | --- | --- |
 | `/update`、`/git pull` | 更新稳定分支（默认 master），构建、迁移并重启 |
 | `/update test <branch-name>` | 拉取远端功能分支的最新提交，保留稳定版备份后启动测试 |
 | `/update restore` | 恢复本轮测试前的稳定代码和完整数据 |
-| `/git restart` | 重启当前可用版本 |
+| `/git restart`、`/restart` | 由守护进程重启当前可用版本 |
 | `/git status` | 当前提交与更新状态 |
 | `/git fetch` | 获取远端版本，不切换运行版本 |
 | `/git log` | 最近五条运行版本提交 |

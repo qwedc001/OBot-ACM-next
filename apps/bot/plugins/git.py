@@ -34,7 +34,12 @@ git = template_command(
         usage="/git [status|fetch|log|pull|restart|plog]",
         examples=("/git status", "/git pull", "/git plog"),
     ),
-    *(Subcommand(name) for name in ("status", "fetch", "log", "pull", "restart", "plog")),
+    Subcommand("status", alias=("commit",)),
+    Subcommand("fetch", alias=("check", "chk")),
+    Subcommand("log"),
+    Subcommand("pull", alias=("update", "upd")),
+    Subcommand("restart"),
+    Subcommand("plog", alias=("pull_log", "last_log")),
     priority=5,
     block=True,
 )
@@ -51,6 +56,20 @@ update = template_command(
     ),
     Subcommand("test", Args["branch", str]),
     Subcommand("restore"),
+    priority=5,
+    block=True,
+)
+restart = template_command(
+    CommandSpec(
+        "git.restart",
+        "git",
+        "restart",
+        "通过守护进程重启当前版本，等同 /git restart",
+        directory=(),
+        permission=Role.SUPERUSER,
+        aliases=("重启", "reboot", "去死"),
+        examples=("/restart",),
+    ),
     priority=5,
     block=True,
 )
@@ -118,9 +137,14 @@ async def request_update(bot, event, context, services, reply, action, *, branch
     await services.updates.authorize(context)
     platform = get_platform(bot)
     incoming = platform.normalize(bot, event)
-    target = replace(platform.send_target(bot, context.scene), reply_id=incoming.event_id, reply_sequence=2)
+    try:
+        route = platform.send_target(bot, context.scene)
+    except NotImplementedError:
+        await reply.finish("当前平台无法接收操作报告，已取消请求。请在服务器使用 obotctl。")
+    target = replace(route, reply_id=incoming.event_id, reply_sequence=2)
     # Await delivery before the daemon is allowed to stop this process.
     message = {
+        "restart": "准备重启当前版本。",
         "test": "准备更新测试分支；保留测试前稳定版及完整数据，启动失败恢复该备份。",
         "restore": "准备更新为测试前稳定版并恢复当时的数据；测试期间的数据会另外备份。",
     }.get(action, "准备更新并重启；启动失败会自动恢复。")
@@ -160,6 +184,13 @@ async def handle_update_restore(
 
 @git.assign("restart")
 async def handle_restart(
+    bot: Bot, event: Event, context: CommandContext, services: BotServices, reply: Reply
+):
+    await request_update(bot, event, context, services, reply, "restart")
+
+
+@restart.assign("$main")
+async def handle_restart_alias(
     bot: Bot, event: Event, context: CommandContext, services: BotServices, reply: Reply
 ):
     await request_update(bot, event, context, services, reply, "restart")
