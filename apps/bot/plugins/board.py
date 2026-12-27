@@ -17,6 +17,7 @@ from framework.integration.peeper_cli import PeeperCLIError
 from framework.integration.platforms import get_platform
 from framework.messages import Image, Message, Text
 from framework.responses import text_chunks
+from framework.services.boards import verdict_code
 
 __plugin_meta__ = PluginMetadata(
     name="训练榜单",
@@ -250,7 +251,7 @@ async def handle_board_verdict(
     verdict: str,
     name: str | None = None,
 ):
-    await send_board(bot, context, services, reply, "now", name, verdict=verdict)
+    await send_board(bot, context, services, reply, "now", name, verdict=verdict_code(verdict))
 
 
 async def send_user(bot, context, services, reply, kind, value, name):

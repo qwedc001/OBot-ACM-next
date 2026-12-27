@@ -366,7 +366,9 @@ class BoardService(Service):
         target = day_string(day) if day else (now.date() - timedelta(days=mode == "full")).isoformat()
         if target > now.date().isoformat():
             raise BoardError("不能查询未来日期的榜单。")
-        verdict = verdict_code(verdict)
+        verdict = verdict.upper()
+        if verdict not in ALIASES:
+            raise BoardError("评测类型可选：" + "、".join(ALIASES))
         historical = target < (now.date() - timedelta(days=1)).isoformat()
         # --now owns today's login/collection. Seed yesterday's cache so the
         # official CLI can calculate ranks without re-fetching a fixed baseline.

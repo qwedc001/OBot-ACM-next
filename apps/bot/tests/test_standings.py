@@ -13,6 +13,9 @@ from framework.clients.nowcoder import NowcoderClient
 from framework.services.boards import BoardError, verdict_code
 from framework.services.standings import StandingsService
 
+from .test_boards import bind, context
+from .test_boards import service as board_service
+
 CONTEST = {"id": 2057, "name": "Demo", "phase": "FINISHED"}
 ROW = {
     "party": {"participantType": "CONTESTANT", "members": [{"handle": "Alice"}]},
@@ -164,3 +167,12 @@ def test_long_and_short_verdict_names():
         assert verdict_code(alias) == expected
     with pytest.raises(BoardError):
         verdict_code("unknown")
+
+
+async def test_internal_board_api_keeps_strict_verdict_codes(database, tmp_path):
+    boards = board_service(database, tmp_path)
+    await bind(boards)
+    ctx = context()
+    config = await boards.choose(ctx)
+    with pytest.raises(BoardError, match="评测类型"):
+        await boards.image_for_config(ctx.actor, config, "now", verdict="Time Limit Exceeded")
