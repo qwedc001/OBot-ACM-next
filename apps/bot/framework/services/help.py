@@ -5,7 +5,7 @@ import logging
 
 from framework.catalog import CommandCatalog, MatchMode
 from framework.contracts import RequestContext
-from framework.views.help import HelpPixieBackend
+from framework.views.help import HelpBackend
 
 from ..clients.jobs import QueueClosed, QueueFull
 from ..clients.renderer import RenderClient
@@ -25,7 +25,7 @@ class HelpService(Service):
 
     def __init__(self, catalog: CommandCatalog, renderer: RenderClient):
         self.catalog, self.renderer = catalog, renderer
-        renderer.register("help", HelpPixieBackend())
+        renderer.register("help", HelpBackend())
 
     async def unmatched(self, check, prefix, query):
         # Match registered names/aliases only, never module names or commands the

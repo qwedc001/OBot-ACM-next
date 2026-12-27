@@ -3,13 +3,16 @@
 The pickle is an internal parent-created file in a private temporary directory,
 not a web/upload format. Only registered, importable backends cross this boundary.
 Models may include avatar/thumbnail bytes, so JSON would require extra encoding.
-No native Pixie object, user identity, database session or credential is passed.
+No native drawing object, user identity, database session or credential is passed.
 """
 
 import json
 import pickle
 import sys
 from pathlib import Path
+from struct import unpack_from
+
+from ..rendering.limits import fits
 
 
 def main(directory):
@@ -26,6 +29,14 @@ def main(directory):
         for index, image in enumerate(images):
             if not image.data or len(image.data) > max_bytes:
                 raise ValueError("Image exceeds artifact budget")
+            if (
+                image.mime != "image/png"
+                or len(image.data) < 24
+                or not image.data.startswith(b"\x89PNG\r\n\x1a\n")
+                or unpack_from(">II", image.data, 16) != (image.width, image.height)
+                or not fits(image.width, image.height)
+            ):
+                raise ValueError("Invalid image dimensions or format")
             (work / f"{index}.png").write_bytes(image.data)
             pages.append({"mime": image.mime, "width": image.width, "height": image.height})
         if not pages:

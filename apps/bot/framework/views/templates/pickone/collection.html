@@ -1,0 +1,14 @@
+<div class="grid">
+  {% for row in rows %}
+    {% for item in row %}
+      <div class="category" style="--ink:{{ item.ink }}; --tint:{{ item.tint }}; background:{{ item.tint }}{{ '1a' if item.count else '0c' }}">
+        <span class="quantity">{{ item.count }}</span>
+        <h3{% if not item.count %} class="empty"{% endif %}>{{ item.label }}</h3>
+        {% if item.aliases %}<p>别名：{{ item.aliases | join('、') }}</p>{% endif %}
+        <div class="track">
+          {% if item.count %}<div class="fill" style="width:{{ item.percentage }}%"></div>{% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  {% endfor %}
+</div>

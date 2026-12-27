@@ -1,95 +1,88 @@
-"""Information areas remain visible on OBot light/dark cards."""
+"""All OBot pages use the measured footer and the same escaped catalog fields."""
 
-from importlib import import_module
 from unittest.mock import patch
 
 import pytest
+from lxml import html
 
 from framework import __version__
 from framework.views.footer import COPYRIGHT, PROJECT_URL, CardFooter
-from framework.views.help import HelpPixieBackend
-from framework.views.profile import ProfilePixieBackend
+from framework.views.help import HelpBackend, command_block, usage_parts
+from framework.views.profile import ProfileBackend
+from framework.views.takumi import CardRenderer
 
 from .test_help import layout_model
 
 
 @pytest.mark.parametrize("dark,width", [(False, 1216), (True, 916), (False, 400)])
 def test_information_area_measures_wrapping_and_draws_every_line_inside_canvas(dark, width):
-    pixie = pytest.importorskip("pixie")
-    from easy_pixie import draw_text
-
-    footer = CardFooter(width, dark=dark, detail="配色 #187 Decent")
-    image = pixie.Image(width + 64, footer.height + 64)
-    image.fill(pixie.parse_color("#14191c" if dark else "#f4f6f8"))
-    with patch("easy_pixie.draw_text", wraps=draw_text) as drawing:
-        assert footer.draw(image, 32, 32) == image.height - 32
-    assert len(drawing.call_args_list) == 3
-    texts = [call.args[1].content for call in drawing.call_args_list]
-    assert texts == [f"OBot's Next ACM Bot · v{__version__}", PROJECT_URL, COPYRIGHT + " · 配色 #187 Decent"]
-    for call in drawing.call_args_list:
-        _, text, x, y = call.args
-        assert x == 32 and y >= 60 and y + text.height <= image.height - 32
+    renderer = CardRenderer()
+    with patch.object(renderer._engine, "prepare", wraps=renderer._engine.prepare) as prepare:
+        image = renderer.card("测试", width=width + 256, dark=dark, detail="配色 #187 Decent")
+    document = html.fromstring(prepare.call_args.args[0])
+    assert document.xpath("//footer/div[@class='credits']/p/text()") == [
+        f"OBot's Next ACM Bot · v{__version__}",
+        PROJECT_URL,
+        COPYRIGHT + " · 配色 #187 Decent",
+    ]
+    assert image.width == width + 256 and image.height > 550
+    if width == 400:
+        wide = renderer.card("测试", width=1216 + 256, dark=dark, detail="配色 #187 Decent")
+        assert image.height > wide.height
 
 
 def test_help_every_page_has_readable_information_and_page_number(monkeypatch):
-    pytest.importorskip("pixie")
-    from easy_pixie import GradientColor, draw_text
-
-    from framework.views.renderer.pixie.render_help import HelpRenderer
-
-    gradient = GradientColor(["#4568DC", "#B06AB3"], [0.0, 1.0], "#42 Test gradient")
-    monkeypatch.setattr(HelpRenderer, "_pick_coordinated_gradient", classmethod(lambda cls: gradient))
     monkeypatch.setattr("framework.views.help.MAX_HEIGHT", 2200)
     model = layout_model((24, 2, 1))
-    backend = HelpPixieBackend()
-    backend.layout(model)  # Load native syntax helpers before instrumenting.
-    with patch("easy_pixie.draw_text", wraps=draw_text) as drawing:
-        pages = backend.render_pages(model)
+    renderer = CardRenderer()
+    gradient = renderer.gradient(dark=True)
+    with patch.object(CardFooter, "lines", wraps=CardFooter.lines) as footer:
+        pages = list(HelpBackend().pages(renderer, model))
     assert len(pages) > 1
-    texts = [call.args[1].content for call in drawing.call_args_list]
-    assert texts.count(PROJECT_URL) == len(pages)
-    for index in range(1, len(pages) + 1):
-        assert COPYRIGHT + f" · 配色 {gradient.name} · 第 {index}/{len(pages)} 页" in texts
+    for index, call in enumerate(footer.call_args_list[-len(pages) :], 1):
+        assert call.args == (f"配色 {gradient.name}",)
+        assert call.kwargs == {"page": index, "total": len(pages)}
 
 
 def test_profile_keeps_information_below_all_content():
-    pytest.importorskip("pixie")
-    from easy_pixie import draw_text
-
-    import_module("framework.views.renderer.pixie.render_user_card")
-    with patch("easy_pixie.draw_text", wraps=draw_text) as drawing:
-        image = ProfilePixieBackend().render(
-            dict(
-                platform="Codeforces",
-                handle="Example",
-                rating=1234,
-                rank="Pupil",
-                metrics=[],
-                details=[],
-                sections=[dict(title="最近提交", lines=["P100A · AC"])],
-            ),
+    renderer = CardRenderer()
+    with patch.object(renderer._engine, "prepare", wraps=renderer._engine.prepare) as prepare:
+        next(
+            ProfileBackend().pages(
+                renderer,
+                dict(
+                    platform="Codeforces",
+                    handle="Example",
+                    rating=1234,
+                    rank="Pupil",
+                    metrics=[],
+                    details=[],
+                    sections=[dict(title="最近提交", lines=["P100A · AC"])],
+                ),
+            )
         )
-    assert [call.args[1].content for call in drawing.call_args_list][-3:] == [
-        f"OBot's Next ACM Bot · v{__version__}",
-        PROJECT_URL,
-        COPYRIGHT + " · 配色 #008000",
+    document = html.fromstring(prepare.call_args.args[0])
+    assert document.xpath("//article/*[last()]/self::footer")
+    assert "P100A · AC" in document.xpath("//article/div")[0].text_content()
+    assert document.xpath("//footer/div[@class='credits']/p/text()")[-1] == COPYRIGHT + " · 配色 #008000"
+
+
+def test_help_parameter_notation_aliases_permissions_and_injection():
+    assert usage_parts("/board history <日期> [配置名]") == [
+        ("/board history", ""),
+        ("日期", "param required"),
+        ("配置名", "param optional"),
     ]
-    final = drawing.call_args_list[-1].args
-    assert final[3] + final[1].height < image.height - 32
-
-
-def test_help_parameter_notation_matches_current_metadata_and_wraps():
-    pytest.importorskip("pixie")
-    from types import SimpleNamespace
-
-    from framework.views.renderer.pixie.render_help import _HelpItem
-
-    block = _HelpItem(
-        SimpleNamespace(command="/board history <日期> [配置名]", help="说明", restriction=None), "#4CA1AF"
+    command = layout_model((1,))["groups"][0]["commands"][0]
+    command.update(
+        usage="/board history <日期> [配置名]",
+        aliases=["历史"],
+        permission="group_admin",
+        summary="</div><img src=x> {{ unsafe }}",
+        examples=["/历史 2026-01-01"],
     )
-    spans = [span for line in block._lines for span in line]
-    assert [(text.content, required) for text, _, _, required in spans if required is not None] == [
-        ("日期", True),
-        ("配置名", False),
-    ]
-    assert all(sum(width for _, width, _, _ in line) <= 916 for line in block._lines)
+    block = html.fromstring(command_block(command))
+    assert block.xpath("//span[@class='permission']/text()") == ["群管"]
+    assert not block.xpath("//img")
+    assert "别名：/历史" in block.text_content() and "示例：/历史 2026-01-01" in block.text_content()
+    assert "{{ unsafe }}" in block.text_content()

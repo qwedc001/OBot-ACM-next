@@ -1,0 +1,13 @@
+<div class="meta">{{ symbol }} {{ contest.platform }} · {{ contest.abbr }} · {{ title }}</div>
+<h2>{{ contest.name }}</h2>
+<div class="facts">
+{% for label, value in fields %}<div class="fact"><p>{{ label }}</p><b>{{ value }}</b></div>{% endfor %}
+</div>
+{% if running %}<div class="track">{% if percent %}<div style="width:{{ percent }}%"></div>{% endif %}</div>{% endif %}
+<div class="notes">
+  {% if contest.supplement %}<p class="supplement">{{ contest.supplement }}</p>{% endif %}
+  <p>查询标识：{{ contest.key }}</p>
+  {% if contest.url %}<p>{{ contest.url }}</p>{% endif %}
+  <p>更新于 {{ updated }} · 北京时间</p>
+  {% for warning in warnings %}<p>{{ warning }}</p>{% endfor %}
+</div>

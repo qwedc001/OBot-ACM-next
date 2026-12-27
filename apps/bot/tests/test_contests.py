@@ -19,7 +19,8 @@ from framework.clients.nowcoder import NowcoderClient
 from framework.contests import TIMEZONE, Contest, search_contests, select_contests
 from framework.messages import Image, Text
 from framework.services.contests import ContestSnapshot, ContestsService
-from framework.views.contests import ContestBackend
+from framework.views.contests import ContestBackend, entries, prepare_list
+from framework.views.takumi import CardRenderer
 
 from .conftest import ROOT
 from .test_boards import context
@@ -309,7 +310,6 @@ async def test_detail_image_preserves_link_fuzzy_label_and_text_fallback():
 
 
 def test_measured_render_pages_are_bounded_and_include_all_contests(monkeypatch):
-    pytest.importorskip("pixie")
     items = [
         replace(SAMPLE, key=f"cf:{i}", name="示例公开赛与非常长的中英文标题 Example Round " * 4)
         for i in range(13)
@@ -321,21 +321,26 @@ def test_measured_render_pages_are_bounded_and_include_all_contests(monkeypatch)
         "warnings": ["牛客暂时无法获取。"],
     }
     backend = ContestBackend()
-    # Fit one full item plus the original Tips/footer, but force overflow for
-    # the collection without depending on the footer's exact height.
-    _, single_height = backend.measure({**model, "items": model["items"][:1]})
-    height_limit = single_height + 100
-    monkeypatch.setattr("framework.views.contests.MAX_HEIGHT", height_limit)
-    seen, palettes = [], []
-    draw = backend.draw
+    renderer = CardRenderer()
+    rows = entries(renderer, model)
+    height_limit = prepare_list(renderer, model, rows[:1]).height + 100
+    monkeypatch.setattr("framework.rendering.limits.MAX_PIXELS", height_limit * 1172)
+    seen, palettes, measured = [], [], {}
+    draw = renderer.draw
 
-    def record(page):
-        seen.extend(c["key"] for c in page["items"])
-        palettes.append(page["_gradient"])
+    def record(renderer, model, rows):
+        page = prepare_list(renderer, model, rows)
+        measured[id(page)] = [row.key for row in rows]
+        return page
+
+    def observe(page):
+        seen.extend(measured[id(page)])
+        palettes.append(renderer.gradient())
         return draw(page)
 
-    monkeypatch.setattr(backend, "draw", record)
-    pages = backend.render_pages(model)
+    monkeypatch.setattr("framework.views.contests.prepare_list", record)
+    monkeypatch.setattr(renderer, "draw", observe)
+    pages = list(backend.pages(renderer, model))
     assert seen == [c.key for c in items]
     assert all(gradient is palettes[0] for gradient in palettes)
     assert len(pages) >= 2 and all(p.height <= height_limit and p.width <= 8192 for p in pages)
@@ -344,46 +349,39 @@ def test_measured_render_pages_are_bounded_and_include_all_contests(monkeypatch)
 
 
 def test_lists_use_three_columns_without_splitting_at_twelve():
-    pytest.importorskip("pixie")
     model = {
         "title": "近日算法竞赛",
         "now": NOW,
         "items": [asdict(replace(SAMPLE, key=f"cf:{i}")) for i in range(17)],
     }
-    pages = ContestBackend().render_pages(model)
+    pages = list(ContestBackend().render_pages(model))
     assert len(pages) == 1 and pages[0].width == 3388
 
 
 @pytest.mark.parametrize("count,columns", [(1, 1), (5, 1), (6, 2), (12, 2), (13, 3)])
 def test_contest_column_count_follows_original_phase_thresholds(count, columns):
-    pytest.importorskip("pixie")
     model = {"title": "比赛", "now": NOW, "items": [asdict(SAMPLE)] * count}
-    width, _ = ContestBackend().measure(model)
+    renderer = CardRenderer()
+    width = prepare_list(renderer, model, entries(renderer, model)).width
     assert width == 256 + columns * 916 + (columns - 1) * 192
 
 
 def test_contest_phases_use_largest_group_and_original_typography():
-    pytest.importorskip("pixie")
     items = [
         asdict(replace(SAMPLE, start=start, duration=3600))
         for start in (NOW - 7200, NOW - 60, NOW + 3600)
         for _ in range(5)
     ]
-    renderer = ContestBackend().renderer({"title": "比赛", "now": NOW, "items": items})
-    assert renderer.measure()[0] == 1172
-    body = renderer.sections[1]
-    assert [len(body.section_running), len(body.section_upcoming), len(body.section_finished)] == [5, 5, 5]
-    assert body.str_running_title.font.size == 52
-    item = body.section_running[0]
-    assert item.str_idx.font.size == 78 and item.str_title.font.size == 56
-    assert item.str_time.font.size == 32 and item.str_title.padding_bottom == 12
-    assert item._elapsed_ratio == pytest.approx(60 / 3600)
+    model = {"title": "比赛", "now": NOW, "items": items}
+    renderer = CardRenderer()
+    rows = entries(renderer, model)
+    assert prepare_list(renderer, model, rows).width == 1172
+    assert [row.phase for row in rows] == ["running"] * 5 + ["upcoming"] * 5 + ["ended"] * 5
+    assert "1% ET" in rows[0].body
+    assert all(f">{number:02}" in row.body for number, row in enumerate(rows[:5], 1))
 
 
 def test_detail_layout_long_fields_stay_inside_fixed_width_card():
-    pytest.importorskip("pixie")
-    from framework.views.contest_detail import ContestDetailRenderer
-
     contest = replace(SAMPLE, name="跨平台竞赛 " * 20, supplement="比赛说明 " * 30, start=NOW - 60)
     model = {
         "title": "近似匹配的比赛",
@@ -392,12 +390,10 @@ def test_detail_layout_long_fields_stay_inside_fixed_width_card():
         "items": [asdict(contest)],
         "warnings": ["牛客暂时无法获取。"],
     }
-    width, height, blocks, bars, footer, bottom = ContestDetailRenderer().detail_layout(model)
-    assert width == 1472 and bottom + footer.height < height
-    assert all(x + block.max_width <= width and y + block.height < bottom for block, x, y in blocks)
-    assert len(bars) == 1 and 0 < bars[0][-1] < 1
     image = ContestBackend().render(model)
-    assert image.data.startswith(b"\x89PNG") and image.height == height
+    short = ContestBackend().render({**model, "items": [asdict(SAMPLE)]})
+    assert image.width == short.width == 1472
+    assert image.data.startswith(b"\x89PNG") and short.height < image.height < 8192
 
 
 def test_native_contest_commands():

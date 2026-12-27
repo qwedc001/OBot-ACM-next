@@ -1,0 +1,33 @@
+article {
+  --ink: color-mix(in srgb, {{ colors[-1] }} 68%, black);
+  --rank: color-mix(in srgb, {{ colors[-1] }} 50%, black);
+  --ring: {{ colors[-1] }}58;
+  --band: {{ colors[-1] }}24;
+  --badge: {{ colors[-1] }}30;
+  --pale: color-mix(in srgb, {{ colors[-1] }} 70%, white);
+  background: linear-gradient(#ffffff98 0 0), linear-gradient(to bottom right, #fcfcfc, var(--pale));
+}
+.profile { display: flex; flex-direction: column; gap: 88px; }
+.identity { display: flex; gap: 48px; align-items: center; color: var(--ink); }
+.avatar { width: 176px; height: 176px; border-radius: 44px; flex: none; outline: 7px solid var(--ring); }
+.identity-text { min-width: 0; flex: 1; }
+.platform { display: flex; align-items: center; gap: 16px; font-size: 36px; font-weight: 900; }
+.handle { margin-top: 24px; font-weight: 900; font-size: 92px; }
+.social { font-size: 30px; margin-top: 28px; color: #000000ac; }
+.timeline { font-size: 26px; margin-top: 10px; color: #00000074; }
+.band { padding: 60px 64px 40px; background: var(--band); border-radius: 48px; }
+.band-label { color: #00000074; font-size: 30px; margin-bottom: 10px; }
+.rating-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; }
+.rating { color: var(--ink); font-weight: 900; line-height: 1.13; min-width: 0; }
+.rank { min-width: 0; max-width: 55%; display: flex; flex-direction: column; align-items: flex-end; }
+.badge { color: var(--rank); padding: 14px 28px; border-radius: 52px; background: var(--badge);
+         font-weight: 900; max-width: 100%; }
+.note { font-size: 28px; font-weight: 700; color: #00000074; margin-top: 22px; text-align: right; }
+.metrics { display: grid; gap: 32px; }
+.metric { background: #ffffff88; border-radius: 36px; padding: 36px 40px; min-width: 0;
+          min-height: 168px; display: flex; flex-direction: column; justify-content: center; }
+.metric p { color: #00000074; font-size: 26px; font-weight: 700; margin-top: 6px; }
+.detail h2 { font-size: 40px; color: var(--ink); margin-bottom: 28px; }
+.detail p { font-size: 30px; color: #000000ac; line-height: 1.45; }
+.detail p + p { margin-top: 14px; }
+footer { margin-top: 88px; }

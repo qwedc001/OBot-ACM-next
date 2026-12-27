@@ -154,10 +154,10 @@ def errors(handler):
     return guarded
 
 
-async def sheet(context, services, reply, model):
-    pages = await services.clients.renderer.render_pages(context.actor, "pickone", model)
-    for page in pages:
-        await reply.send(Image(await services.clients.artifacts.read(context.actor, page.id)))
+async def sheet(bot, context, services, reply, model):
+    available = reply.supports(bot.adapter.get_name(), Image)
+    for part in await services.pickone.sheet(context, model, image_available=available):
+        await reply.send(part)
 
 
 async def send_image(context, services, reply, category, query="", prefix=None):
@@ -175,6 +175,7 @@ async def send_image(context, services, reply, category, query="", prefix=None):
 @take.assign("$main")
 @errors
 async def handle_take(
+    bot: Bot,
     context: CommandContext,
     services: BotServices,
     reply: Reply,
@@ -186,6 +187,7 @@ async def handle_take(
         if not items:
             await reply.finish("还没有表情包类别，请先在 Dashboard 配置。")
         await sheet(
+            bot,
             context,
             services,
             reply,
@@ -198,6 +200,7 @@ async def handle_take(
 @preview.assign("$main")
 @errors
 async def handle_preview(
+    bot: Bot,
     context: CommandContext,
     services: BotServices,
     reply: Reply,
@@ -210,6 +213,7 @@ async def handle_preview(
     cat, images = await services.pickone.preview(context, category)
     display = await services.pickone.in_scene(context, chat.describe_category, cat)
     await sheet(
+        bot,
         context,
         services,
         reply,

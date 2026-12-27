@@ -221,8 +221,8 @@ async def main():
             )
             _, image_help = await request("/help", user="root")
             render = (
-                importlib.util.find_spec("pixie") is not None
-                and importlib.util.find_spec("easy_pixie") is not None
+                importlib.util.find_spec("takumi_py") is not None
+                and importlib.util.find_spec("jinja2") is not None
             )
             if render:
                 images = [part.data["picture"] for part in image_help if part.type == "image"]

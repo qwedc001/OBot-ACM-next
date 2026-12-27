@@ -1,0 +1,6 @@
+{% macro footer(credits, tips) %}
+<footer>
+  {% if tips %}<div class="tip"><b>Tips:</b><span>{{ tips }}</span></div>{% endif %}
+  <div class="credits">{% for line in credits %}<p>{{ line }}</p>{% endfor %}</div>
+</footer>
+{% endmacro %}

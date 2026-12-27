@@ -425,3 +425,125 @@ async def test_board_user_image_delegates_to_peeper_render(database, tmp_path):
     assert model["value"] == "123"
     assert len(model["snapshots"]) == 1
     assert model["credentials"]["uname"] == "test-admin"
+    yesterday = datetime.now(ZoneInfo(boards.settings.obot_board_timezone)).date() - timedelta(days=1)
+    assert model["snapshots"][0]["day"] == yesterday.isoformat()
+
+
+@pytest.mark.parametrize("limit", [4, 101, 0, -1, True, "20", 5.5])
+async def test_rank_rejects_invalid_limit_before_config_lookup(database, tmp_path, limit):
+    boards = service(database, tmp_path)
+    with pytest.raises(BoardError, match="5, 100"):
+        await boards.rank_image(context(), limit)
+    boards.peeper.render.assert_not_awaited()
+
+
+async def test_rank_scoped_options_and_stale_config_guard(database, tmp_path):
+    boards = service(database, tmp_path)
+    value = await token(boards)
+    await boards.submit(
+        value,
+        "https://oj.example.com/d/team",
+        "admin",
+        "synthetic",
+        {"show_unrated": False, "exclude_uid": [3]},
+    )
+    await boards.rank_image(context())
+    model = boards.peeper.render.await_args.args[1]
+    assert model["mode"] == "rank" and model["limit"] == 20 and len(model["snapshots"]) == 1
+    assert model["show_unrated"] is False and model["exclude_uid"] == [3]
+    assert model["host"] == "https://oj.example.com/d/team/"
+    with pytest.raises(BoardError):
+        await boards.rank_image(context(group="other"))
+
+    async def reconfigure(*args):
+        await boards.starred(context(), True)
+
+    boards.peeper.render.side_effect = reconfigure
+    with pytest.raises(BoardError, match="配置已改变"):
+        await boards.rank_image(context(), 100)
+
+
+@pytest.mark.parametrize("seconds,expected", [(-14401, 2), (-14400, 1), (0, 1), (14400, 1), (14401, 2)])
+async def test_history_follows_local_midnight_without_overfetch(database, tmp_path, seconds, expected):
+    boards = service(database, tmp_path)
+    await bind(boards)
+    midnight = datetime(2020, 1, 2, tzinfo=ZoneInfo(boards.settings.obot_board_timezone))
+
+    async def read(config, day, *, historical):
+        assert historical
+        return {"day": day, "captured_at": midnight.timestamp() + seconds, "payload": {}}
+
+    boards.snapshot = AsyncMock(side_effect=read)
+    await boards.image(context(), "full", day="2020-01-01")
+    model = boards.peeper.render.await_args.args[1]
+    assert [row["day"] for row in model["snapshots"]] == ["2020-01-01", "2020-01-02"][:expected]
+    assert "credentials" not in model and "host" not in model
+    assert boards.snapshot.await_count == expected
+
+
+@pytest.mark.parametrize(
+    "query,names",
+    [
+        ("张三", ["张三", "张三"]),
+        ("张三", ["张三", "张\u200b三"]),
+        ("Train", ["Train1", "Train2"]),
+        ("User (UID 6)", ["User", "Other"]),
+        ("Use…r", ["User", "Other"]),
+    ],
+)
+async def test_user_text_fallback_does_not_choose_an_ambiguous_name(database, tmp_path, query, names):
+    boards = service(database, tmp_path)
+    await bind(boards)
+    boards.hydro.user = AsyncMock()
+    boards.snapshot = AsyncMock(
+        return_value={
+            "payload": {
+                "rankings": [{"user": {"name": names[0], "uid": "1"}}],
+                "submissions": [{"user": {"name": names[1], "uid": "2"}}],
+            }
+        }
+    )
+    with pytest.raises(BoardError, match="请使用 UID"):
+        await boards.user(context(), "name", query)
+    boards.hydro.user.assert_not_awaited()
+
+
+async def test_user_text_fallback_keeps_one_uid_across_multiple_labels(database, tmp_path):
+    boards = service(database, tmp_path)
+    await bind(boards)
+    boards.hydro.user = AsyncMock(return_value="示例选手")
+    boards.snapshot = AsyncMock(
+        return_value={
+            "payload": {
+                "rankings": [{"user": {"name": "Train1", "uid": "1"}}],
+                "submissions": [
+                    {"user": {"name": "Train2", "uid": "1"}, "score": 100, "verdict": "Accepted"}
+                ],
+            }
+        }
+    )
+    result = await boards.user(context(), "name", "Train")
+    assert "示例选手" in result and "今日提交：1 次" in result
+    assert boards.hydro.user.await_args.args[-1] == "1"
+    boards.snapshot.assert_awaited_once()
+
+
+async def test_live_user_card_uses_current_options_and_rejects_stale_output(database, tmp_path):
+    boards = service(database, tmp_path)
+    await boards.submit(
+        await token(boards),
+        "https://oj.example.com",
+        "admin",
+        "synthetic",
+        {"exclude_uid": [3], "exclude_before": "2025-01-01", "show_unrated": False},
+    )
+
+    async def reconfigure(actor, model):
+        assert model["kind"] == "name" and model["value"] == "示例"
+        assert model["exclude_uid"] == [3] and model["exclude_before"] == "2025-01-01"
+        assert not model["show_unrated"]
+        await boards.starred(context(), True)
+
+    boards.peeper.render.side_effect = reconfigure
+    with pytest.raises(BoardError, match="配置已改变"):
+        await boards.user_image(context(), "name", "示例")

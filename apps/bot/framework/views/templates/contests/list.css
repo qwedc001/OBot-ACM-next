@@ -1,0 +1,16 @@
+h1 { color: color-mix(in srgb, var(--start) 70%, black); }
+h2 { display: flex; gap: 16px; align-items: center; margin-bottom: 72px; color: #000000c0; }
+section + section { margin-top: 128px; }
+.column { gap: 108px; }
+.contest { display: flex; gap: 48px; color: black; }
+.index { width: 124px; white-space: nowrap; flex: none; text-align: center; font-size: 78px; font-weight: 900; color: #0000003c; }
+.track { height: 8px; border-radius: 4px; background: #00000014; margin: 12px 0; }
+.track div { height: 8px; border-radius: 4px; background: #00000050; }
+.et { font-size: 24px; }
+.info { display: flex; flex-direction: column; gap: 12px; min-width: 0; flex: 1; }
+.info .line { display: flex; gap: 8px; align-items: flex-start; }
+.info .line span:last-child { min-width: 0; }
+.line .icon { margin-top: .16em; }
+.source { font-weight: 900; font-size: 20px; }
+.event { font-size: 56px; font-weight: 900; }
+.warning { font-size: 28px; margin-top: 108px; }

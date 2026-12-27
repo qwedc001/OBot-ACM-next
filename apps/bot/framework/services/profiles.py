@@ -8,7 +8,7 @@ from ..clients.jobs import QueueClosed, QueueFull
 from ..contracts import RequestContext
 from ..messages import Image, Message, Text
 from ..profiles import Profile, ProfileError
-from ..views.profile import ProfilePixieBackend
+from ..views.profile import ProfileBackend
 from .base import Service
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ class ProfilesService(Service):
 
     def __init__(self, clients, renderer, avatars):
         self.clients, self.renderer, self.avatars = clients, renderer, avatars
-        renderer.register("profile", ProfilePixieBackend())
+        renderer.register("profile", ProfileBackend())
 
     async def query(self, platform: str, handle: str) -> Profile:
         return await self.clients[platform].profile(handle)

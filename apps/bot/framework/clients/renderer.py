@@ -4,7 +4,6 @@ import asyncio
 import json
 import pickle
 import tempfile
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -27,20 +26,6 @@ class RenderedImage:
 
 class RenderBackend(Protocol):
     def render(self, model: dict[str, Any]) -> RenderedImage: ...
-
-
-class PixieBackend:
-    """Wraps an existing Pixie renderer without leaking Image to application code."""
-
-    def __init__(self, render_image: Callable[[dict[str, Any]], Any]) -> None:
-        self._render_image = render_image
-
-    def render(self, model: dict[str, Any]) -> RenderedImage:
-        image = self._render_image(model)
-        with tempfile.TemporaryDirectory(prefix="obot-render-") as directory:
-            path = Path(directory) / "output.png"
-            image.write_file(str(path))
-            return RenderedImage(path.read_bytes(), "image/png", image.width, image.height)
 
 
 class RenderClient(Client):

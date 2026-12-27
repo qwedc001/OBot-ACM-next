@@ -17,7 +17,7 @@ from framework.clients.codeforces import CodeforcesClient
 from framework.clients.http import HttpClient, UpstreamError
 from framework.clients.nowcoder import NowcoderClient
 from framework.profiles import PROFILE_TIMEZONE, Profile, ProfileSection
-from framework.views.profile import ProfilePixieBackend, profile_accent
+from framework.views.profile import ProfileBackend, profile_accent
 
 from .test_profiles import ATC, CF, NK
 
@@ -258,7 +258,6 @@ async def test_binary_download_stops_at_limit_and_does_not_follow_redirects():
 
 
 def test_complete_card_renders_avatar_and_sections_using_source_layout(tmp_path):
-    pytest.importorskip("pixie")
     profile = Profile(
         "Codeforces",
         "Example",
@@ -280,7 +279,7 @@ def test_complete_card_renders_avatar_and_sections_using_source_layout(tmp_path)
     )
     model = asdict(profile)
     model["avatar"] = AvatarsClient.normalize(avatar_bytes())
-    backend = ProfilePixieBackend()
+    backend = ProfileBackend()
     rendered = backend.render(model)
     model["avatar"] = None
     without = backend.render(model)
@@ -295,20 +294,17 @@ def test_complete_card_renders_avatar_and_sections_using_source_layout(tmp_path)
         assert image.getpixel((216, 256))[:3] == (0, 255, 0)
 
 
-def test_original_rating_band_keeps_rank_beside_rating():
-    pixie = pytest.importorskip("pixie")
-    from types import SimpleNamespace
+def test_rating_band_keeps_rank_beside_rating():
+    from lxml import html
 
-    from framework.views.renderer.pixie import render_user_card as profile
+    from framework.views.takumi import CardRenderer
 
-    info = SimpleNamespace(
-        accent_color="#FF0000", rating="3343", rank="Legendary Grandmaster", rating_note="最高 Rating 4009"
-    )
-    section = profile._RatingSection(info, pixie.parse_color("#330000"))
-    image = pixie.Image(1280, section.get_height() + 64)
-    with patch.object(profile, "draw_text", wraps=profile.draw_text) as drawing:
-        section.render(image, 32, 32)
-    positions = {call.args[1].content: call.args for call in drawing.call_args_list}
-    rating, rank = positions["3343"], positions["Legendary Grandmaster"]
-    assert rank[2] > rating[2]
-    assert all(call.args[3] + call.args[1].height < image.height for call in drawing.call_args_list)
+    renderer = CardRenderer()
+    model = asdict(Profile("Codeforces", "Example", "https://example.org", 3343, "Legendary Grandmaster"))
+    with patch.object(renderer, "card", wraps=renderer.card) as draw:
+        image = next(ProfileBackend().pages(renderer, model))
+    body = html.fromstring(draw.call_args.args[0])
+    row = body.xpath('//div[@class="rating-row"]')[0]
+    assert row[0].text_content().strip() == "3343"
+    assert row[1].text_content().strip() == "Legendary Grandmaster"
+    assert image.height < 8192

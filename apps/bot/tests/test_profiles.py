@@ -20,7 +20,7 @@ from framework.contracts import RequestContext, SceneKind, SceneRef
 from framework.messages import Image, Message
 from framework.profiles import Profile, ProfileError, ProfileNotFound
 from framework.runtime import Services
-from framework.views.profile import ProfilePixieBackend
+from framework.views.profile import ProfileBackend
 
 from .conftest import USER
 
@@ -287,7 +287,7 @@ async def test_service_discovery_portable_image_and_text_errors(tmp_path, databa
                     await service.reply(context, "codeforces", "example", image_available=False)
                     == SAMPLE.text()
                 )
-            # Test the jobs/artifacts pipeline even without optional pixie;
+            # Test the jobs/artifacts pipeline even without optional rendering;
             # real PNG rendering has separate, optional tests below.
             from .render_backends import ProbeBackend
 
@@ -330,8 +330,7 @@ async def test_service_discovery_portable_image_and_text_errors(tmp_path, databa
     ],
 )
 def test_real_card_render_has_bounded_png_and_measured_height(profile):
-    pytest.importorskip("pixie")
-    image = ProfilePixieBackend().render(asdict(profile))
+    image = ProfileBackend().render(asdict(profile))
     assert image.mime == "image/png" and image.data.startswith(b"\x89PNG")
     assert struct.unpack(">II", image.data[16:24]) == (image.width, image.height)
     assert image.width == 1472 and 450 < image.height < 8192
