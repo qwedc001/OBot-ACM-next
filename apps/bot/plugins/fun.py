@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from arclet.alconna import Args, Arparma, ArparmaBehavior, StrMulti, Subcommand
+from arclet.alconna import Args, StrMulti, Subcommand
 from nonebot.adapters import Bot, Event
 from nonebot.plugin import PluginMetadata
 
@@ -75,14 +75,6 @@ dazs = tool(
 )
 
 
-class SingleDraw(ArparmaBehavior):
-    """Alconna normally permits several different subcommands in one message."""
-
-    def operate(self, interface: Arparma):
-        if len(interface.subcommands) > 1:
-            interface.behave_fail("一次只能选择一种随机操作。")
-
-
 _INTEGER = r"re:[+-]?[0-9]{1,10}"
 rand_spec = CommandSpec(
     id="fun.rand",
@@ -109,7 +101,6 @@ rand_spec = CommandSpec(
 )
 rand = template_command(
     rand_spec,
-    SingleDraw(),
     Subcommand("num", Args["first", _INTEGER]["second", _INTEGER], alias=("int",)),
     Subcommand("color", Args["scheme", str, ""]),
     Subcommand("seq", Args["size", _INTEGER]),
