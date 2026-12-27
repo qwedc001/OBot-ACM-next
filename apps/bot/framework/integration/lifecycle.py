@@ -38,10 +38,13 @@ def install_lifecycle(services: Services) -> None:
     async def receive(bot: Bot, event: Event) -> None:
         if event.get_type() != "message" or not supports_bot(bot):
             return
+        platform = get_platform(bot)
+        if platform.sent_by_bot(bot, event):
+            raise IgnoredException("Bot-authored message")
         now = time.monotonic()
         while seen and (next(iter(seen.values())) < now - 120 or len(seen) >= 4096):
             seen.popitem(last=False)
-        incoming = get_platform(bot).normalize(bot, event)
+        incoming = platform.normalize(bot, event)
         key = (
             bot.adapter.get_name(),
             bot.self_id,
@@ -55,9 +58,7 @@ def install_lifecycle(services: Services) -> None:
         services.telemetry.last_received_at = time.time()
         if incoming.scene.kind == SceneKind.GROUP:
             actor = await services.identities.resolve(incoming.identity)
-            await services.scene_access.observe(
-                actor, incoming.scene, await get_platform(bot).group_admin(bot, event)
-            )
+            await services.scene_access.observe(actor, incoming.scene, await platform.group_admin(bot, event))
 
     @driver.on_bot_connect
     async def connected(bot: Bot) -> None:

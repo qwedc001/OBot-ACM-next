@@ -30,3 +30,5 @@ class Settings(BaseModel):
     obot_web_group_ttl: int = Field(default=900, ge=60, le=3600)
     obot_ocr_enabled: bool = False
     obot_ocr_gpu: bool = False
+    obot_repeat_threshold: int = Field(default=3, ge=2, le=24)
+    obot_repeat_excluded_scenes: frozenset[str] = frozenset()
