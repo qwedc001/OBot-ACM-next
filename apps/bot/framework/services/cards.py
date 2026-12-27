@@ -83,7 +83,9 @@ class CardService(Service):
                 for n, page in enumerate(pages, 1):
                     data = await self.renderer.artifacts.read(actor, page.id)
                     count = f" · {n}/{len(pages)}" if len(pages) > 1 else ""
-                    replies.append(Message(Text(caption + count), Image(data)))
+                    replies.append(
+                        Message(Text(caption + count), Image(data, allow_transform=kind == "recipe"))
+                    )
                 return tuple(replies)
             except (ImportError, OSError, ValueError, QueueClosed, QueueFull, ArtifactUnavailable):
                 pass

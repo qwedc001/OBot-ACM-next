@@ -138,6 +138,7 @@ async def test_concurrent_actor_qr_artifacts_use_the_isolated_worker(tmp_path, d
         for (message,), text in zip(outputs, ("甲一", "乙二"), strict=True):
             assert isinstance(message, Message)
             assert message.parts[0].content == "二维码"
+            assert not message.parts[1].allow_transform
             assert codes(message.parts[1].source) == [text.encode()]
     finally:
         await renderer.close()
