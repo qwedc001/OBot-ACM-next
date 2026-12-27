@@ -1,6 +1,6 @@
 # OBot ACM → NoneBot2：结构研究与迁移设计
 
-研究日期：2026-10-11。当前交付是代码研究与设计，未开始业务迁移，未改动线上服务。
+> 本文保留 2026-10-11 的调研结论。当时尚未开始业务迁移。当前进度见[原版迁移](https://github.com/qwedc001/OBot-ACM-next/issues/16)和 [Takumi 绘图](https://github.com/qwedc001/OBot-ACM-next/issues/17)，数据切换见[离线演练](migration-rehearsal.md)。
 
 **建议保留已有业务算法、Pixie 组件和 OBot-EP 页面，把机器人与网页共同依赖的数据、权限和业务操作抽成应用服务。NoneBot 负责 QQ 事件接入和指令执行，OBot-EP 继续负责网页交互。** 首先解决双端写入、身份作用域和阻塞任务，再逐插件迁移。
 

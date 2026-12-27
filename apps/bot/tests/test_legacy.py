@@ -268,6 +268,33 @@ async def test_reject_duplicate_mappings_and_corrupt_media(stage):
     assert not stage.output.exists()
 
 
+async def test_pickone_uses_gif_suffix_for_unmodified_attachments(stage):
+    gallery = stage.lib / "Pick-One"
+    for name, fmt in ((gallery / "cats" / PHOTO, "PNG"), (gallery / "__AUDIT__/cats" / PHOTO, "JPEG")):
+        Image.new("RGB", (4, 3)).save(name, format=fmt)
+    before = {path: path.read_bytes() for path in gallery.rglob("*.gif")}
+    counts = rehearse(stage.lib, stage.source, stage.config)
+    assert counts["images"] == 2 and counts["audit"] == 1
+    assert all(path.read_bytes() == raw for path, raw in before.items())
+
+
+async def test_pickone_rejects_media_that_cannot_be_sent(stage, monkeypatch):
+    from framework.curation.pickone import chat
+
+    monkeypatch.setattr(chat, "MAX_IMAGE_BYTES", 8)
+    with pytest.raises(Conflict, match="媒体"):
+        rehearse(stage.lib, stage.source, stage.config, stage.output)
+    assert not stage.output.exists()
+
+
+async def test_no_silent_skip_of_unrecognised_board_files(stage):
+    path = stage.lib / "Peeper-Board-Generator/data/school_1-2025-3-3.json"
+    write(path, {"rankings": [], "submissions": []})
+    with pytest.raises(Conflict, match="快照"):
+        rehearse(stage.lib, stage.source, stage.config, stage.output)
+    assert not stage.output.exists()
+
+
 async def test_no_implicit_rebinding_after_unbind(stage, database):
     async with database() as session, session.begin():
         session.add(CFBindingLog(user_id="user", handle="writer_1", action="unbind", created_at=1.0))

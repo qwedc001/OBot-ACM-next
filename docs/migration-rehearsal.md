@@ -30,7 +30,9 @@
 | `Duel/codeforces.json` | 按旧 ID 键入。仅状态 2 转入已绑定账号，0 和 1 只保留 PTT，待绑定须重走验证。旧历史是每场结算后的绝对分，最后一条应等于当前分。旧版 [settle_duel](https://github.com/Floating-Ocean/OBot-ACM/blob/5b7358f3dbcd97dc22b51905086d585b20d16986/src/data/data_duel_cf.py) 可能漏存第一位选手的更新，单方缺口无法从分数恢复。已完结详情及进行中对局不从分数反推。切换前结清或取消在途对局。 |
 | `Peeper-Board-Generator/data/<obot_conf_id>_<id>-YYYY-MM-DD.json` | 仅放日期文件，保留原修改时间。新快照按配置、日期、修订号核对。平铺姓名和旧版缺失注册时间、题号兼容读取。只保留排名与提交所需字段，依当前配置重算打星。缺日留空。 |
 | `Contest-List-Renderer/manual_contests.json` | 原数组按平台、开始时间和名称检查冲突。保留补充、未知字段和顺序。 |
-| `Pick-One` | 完整复制 config.json、分类目录、GIF、parser.json 与 __AUDIT__ 并保留时间。兼容纯文字描述。核对待审、描述、点赞、评论与抽取次数。未描述图片单列，描述无图或无法识别的图停止演练。旧公开库只进公开区，群图库使用独立目录。 |
+| `Pick-One` | 完整复制 config.json、分类目录、图片、parser.json 与 `__AUDIT__` 并保留时间。兼容纯文字描述。核对待审、描述、点赞、评论与抽取次数。未描述图片单列，描述无图或无法识别的图停止演练。旧公开库只进公开区，群图库使用独立目录。 |
+
+[旧版图库](https://github.com/Floating-Ocean/OBot-ACM/blob/5b7358f3dbcd97dc22b51905086d585b20d16986/src/data/data_pick_one.py#L203-L216)把附件原样保存为 `.gif`，内容也可能是 PNG、JPEG 等。保留文件名和原始字节，避免破坏图片 ID、描述和去重。演练对正式图片和待审图片应用相同的聊天发送上限及缩略图解码检查，超过 10 MiB 或无法解码时先隔离核查。
 
 使用普通文件副本。确认为空的数据集用空对象（用户、图库配置）、空数组（比赛）或空映射（榜单）明确表示。没有完成盘点时不能用空文件代替缺失来源。用同一版应用的读取器验收文件，工具不会改写这两份文件库。
 
@@ -56,3 +58,15 @@ uv run --locked python -m framework.legacy --lib "$STAGE/lib" --database "$STAGE
 - `uv run --locked --extra render pytest -q apps/bot/tests/test_legacy.py apps/bot/tests/test_cf_duel.py apps/bot/tests/test_boards.py apps/bot/tests/test_pickone_groups.py apps/bot/tests/test_group_dashboard.py` 使用合成数据，覆盖新旧格式、重放、重复结算、跨群隔离、候选回滚和授权边界。
 - 联合 [#15](https://github.com/qwedc001/OBot-ACM-next/pull/15) 和 [#31](https://github.com/qwedc001/OBot-ACM-next/pull/31) 验证 test_qq_attachments.py、test_qq_patches.py 和 test_whoisthis.py。无下载地址的附件不能拖垮事件。投稿只取本条消息可用图片。私有引用图另行检查可见性。未点名机器人、仅点名他人保持静默，仅点名机器人提示目标，点名双方时再按权限执行。
 - 真实平台仍需单独获准核对 QQ 身份、附件与引用图、主动消息额度、群管撤权、Hydro 凭据、时区和榜单送达。公开图库只由超管审核，群管仅处理本群。演练不代替真实推送、生产恢复与切换签收。
+
+## 联合版本切换前的抽查
+
+在包含[迁移子任务](https://github.com/qwedc001/OBot-ACM-next/issues/16)和[绘图改造](https://github.com/qwedc001/OBot-ACM-next/issues/17)的候选版本中，用隔离账户和模拟发送端核对下表。按实际合入范围记录结果，未部署的能力单独标记。抽查以[旧版模块注册表](https://github.com/Floating-Ocean/OBot-ACM/blob/5b7358f3dbcd97dc22b51905086d585b20d16986/src/module/__init__.py)和[根入口](https://github.com/Floating-Ocean/OBot-ACM/blob/5b7358f3dbcd97dc22b51905086d585b20d16986/robot.py)为准。
+
+| 场景 | 抽查方法和预期差异 |
+| --- | --- |
+| 帮助、身份与运维 | 用普通成员、群管、超管分别比对 `/help`、`/help text` 与实际执行权限。确认 `/whoami` 可公开使用，`/ping` 与重启限超管。旧配置重载改用 `/git restart`，实例标识、暂停与恢复由服务器管理。 |
+| 竞赛、榜单与比赛 | 同名用户在两个群分别查询，确认不串用配置。复查今日筛选、跨日时间、聊天导入待审、09:00 比赛推送与撤权。分别核对比赛与榜单的推送目标和开关。 |
+| 随机、图像与语音 | 用 `/rand num 7 7` 验证边界。开启镜像后扫描色卡与含连续空格的二维码，确认内容保持原样。断开可选菜谱与语音资源，检查缺失提示。 |
+| 互动和识别 | 同时在两群开始和结束游戏，验证互不影响。旧 `/tt` 进入方块花圃，收获条件改为填满 2×2。复读依赖普通群消息。引用来源不明确时应要求重新附图。音游版本只读管理员配置的来源。 |
+| 渲染与降级 | 递归初始化子模块，核对中文、分页、长参数、二维码、信息区和第三方原图。再以不装渲染组件的环境启动，检查文字回退。Peeper 仍走固定版本的 CLI。 |

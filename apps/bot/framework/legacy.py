@@ -13,10 +13,10 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
-from PIL import Image
-
 from .curation.contestlist.store import ContestStore
 from .curation.errors import StoreError
+from .curation.pickone import chat
+from .curation.pickone.hashing import ThumbnailError, make_thumbnail
 from .curation.pickone.store import PickOneStore
 
 
@@ -161,9 +161,13 @@ def _snapshots(db, directory, boards, counts):
             if config in mapped or row != (target["scope"], target["host"], target["revision"]):
                 raise Conflict(f"榜单映射第 {index} 项重复或与确认后的配置不一致")
             mapped.add(config)
-    for index, file in enumerate(sorted(directory.glob("*-????-??-??.json")), 1):
+    for index, file in enumerate(sorted(directory.glob("*.json")), 1):
         prefix, day = file.stem[:-11], file.stem[-10:]
-        if prefix not in boards or date.fromisoformat(day).isoformat() != day:
+        try:
+            valid_day = file.stem[-11:-10] == "-" and date.fromisoformat(day).isoformat() == day
+        except ValueError:
+            valid_day = False
+        if prefix not in boards or not valid_day:
             raise Conflict(f"第 {index} 份快照日期无效或没有归属")
         seen.add(prefix)
         payload = _daily(_read(file))
@@ -215,10 +219,14 @@ def _curation(lib, counts):
         raise Conflict("图库有未识别或无法归属的图片")
     for index, file in enumerate(sorted(files), 1):
         try:
-            with Image.open(file, formats=("GIF",)) as image:
-                image.verify()
-        except (OSError, ValueError, Image.DecompressionBombError):
-            raise Conflict(f"图库第 {index} 份媒体无法读取") from None
+            # Legacy attachments kept their original bytes under a common .gif suffix.
+            with file.open("rb") as stream:
+                raw = stream.read(chat.MAX_IMAGE_BYTES + 1)
+            if len(raw) > chat.MAX_IMAGE_BYTES:
+                raise ThumbnailError("oversized")
+            make_thumbnail(raw)
+        except (OSError, ValueError, ThumbnailError):
+            raise Conflict(f"图库第 {index} 份媒体超限或无法读取") from None
 
 
 def rehearse(lib: Path, database: Path, mapping: Path, output: Path | None = None) -> dict[str, int]:
