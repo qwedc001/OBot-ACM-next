@@ -1,3 +1,6 @@
+[submodule "third-party/obot-dazs"]
+	path = third-party/obot-dazs
+	url = https://github.com/Floating-Ocean/OBot-Dazs.git
 [submodule "third-party/peeper-board-generator"]
 	path = third-party/peeper-board-generator
 	url = https://github.com/qwedc001/Peeper-Board-Generator.git
