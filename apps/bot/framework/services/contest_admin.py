@@ -16,7 +16,7 @@ from ..contracts import AccessDenied, Actor, Role
 from ..curation.contestlist.imports import submit_manual
 from ..curation.errors import StoreError, ValidationError
 from ..messages import Image, SendTarget
-from ..models import ContestPush, Identity
+from ..models import ContestPush, Identity, User
 from .base import Service
 
 logger = logging.getLogger(__name__)
@@ -142,14 +142,30 @@ class ContestAdminService(Service):
         return result
 
     async def _authorized(self, row):
-        # A linked or reassigned external identity must not inherit an old grant.
+        # Check the subscription revision, identity owner and stored role in one
+        # database snapshot. Never carry an earlier revision over a role lookup.
         async with self.sessions() as session:
-            owner = await session.scalar(select(Identity.user_id).where(Identity.key == row.identity_key))
-        if owner != row.owner_id:
+            stored = await session.scalar(
+                select(User.superuser)
+                .select_from(ContestPush)
+                .join(Identity, Identity.key == ContestPush.identity_key)
+                .join(User, User.id == Identity.user_id)
+                .where(
+                    ContestPush.scene == row.scene,
+                    ContestPush.revision == row.revision,
+                    ContestPush.target.is_not(None),
+                    ContestPush.owner_id == User.id,
+                    User.id == row.owner_id,
+                    Identity.key == row.identity_key,
+                )
+            )
+        if stored is None:
             return False
-        if row.native_grant and row.native_grant in self.native_admins():
-            return True
-        return await self.identities.is_superuser(Actor(row.owner_id, row.identity_key))
+        return (
+            stored
+            or self.identities.configured_superuser(Actor(row.owner_id, row.identity_key))
+            or bool(row.native_grant and row.native_grant in self.native_admins())
+        )
 
     def _day(self):
         return datetime.fromtimestamp(self.clock(), TIMEZONE).date().isoformat()
@@ -174,23 +190,19 @@ class ContestAdminService(Service):
 
     async def _deliver(self, row, day, messages, target):
         if (
-            self._day() != day
-            or not await self._authorized(row)
+            not await self._authorized(row)
+            or self._day() != day
             or not await self._record(row, day, "sending")
         ):
             return False
         try:
             async with asyncio.timeout(30):
                 for message in messages:
-                    async with self.sessions() as session:
-                        current = await session.get(ContestPush, row.scene)
-                    if not current or current.revision != row.revision:
+                    if not await self._authorized(row):
+                        await self._record(row, day, "revoked")
                         return False
                     if self._day() != day:
                         await self._record(row, day, "expired")
-                        return False
-                    if not await self._authorized(row):
-                        await self._record(row, day, "revoked")
                         return False
                     await self.reply.send_to(message, target)
         except Exception:

@@ -117,7 +117,7 @@ async def main():
                 assert "已关闭" in await operator("/比赛推送")
                 assert "指令匹配失败" in await operator("/比赛推送 on off")
                 assert "已关闭" in await operator("/比赛推送 status")
-                assert "已开启" in await operator("/比赛推送 on")
+                assert "已开启" in await operator("!比赛推送 on")
                 assert "调度任务正常" in await operator("/contest-push status")
                 assert "已关闭" in await operator("/比赛推送 off")
                 command = '/导入比赛 ICPC demo "Example Round" 270310130000 18000 示例大学'
@@ -125,7 +125,11 @@ async def main():
                 assert "在途提交" in await operator(command)
                 assert "日期" in await operator(command.replace("270310", "270231"))
                 assert "指令匹配失败" in await operator("/导入比赛 ICPC")
-                assert "待工作台审核" in await operator("/导入比赛 ICPC Demo Example 270101120000 3600")
+                assert "待工作台审核" in await operator("!导入比赛 ICPC Demo Example 270101120000 3600")
+                assert "待工作台审核" in await operator(
+                    '!导入比赛 ICPC Demo "Round today off" 270103120000 3600 status'
+                )
+                assert "已关闭" in await operator("!比赛推送 status")
                 assert services.telemetry.counts.get("failed", 0) == 0
                 print(json.dumps({"ok": True, "everyone": True, "ordered_pages": True}))
         finally:

@@ -11,7 +11,7 @@ from sqlalchemy import update
 from framework.clients.http import UpstreamError
 from framework.contracts import AccessDenied, Role
 from framework.messages import SendTarget
-from framework.models import Identity, User
+from framework.models import ContestPush, Identity, User
 from framework.services.contests import ContestSnapshot
 
 from .conftest import ROOT, USER
@@ -184,6 +184,11 @@ async def test_native_grant_revocation_and_unlinked_identity(admin, database):
         await session.execute(update(User).where(User.id == ROOT.id).values(superuser=False))
     assert await admin.daily() == "idle"
     assert "已暂停" in await admin.status(ADMIN)
+    for grant in (ROOT.id, ROOT.identity_key):
+        admin.identities.superusers = frozenset({grant})
+        assert "已开启" in await admin.status(ADMIN)
+    admin.identities.superusers = frozenset()
+    assert await admin.daily() == "idle"
     await admin.enable(ADMIN, TARGET, "qq:root")
     admin.native_admins = lambda: {"qq:root"}
     assert "已开启" in await admin.status(ADMIN)
@@ -208,6 +213,30 @@ async def test_disabled_during_render_cannot_deliver_or_claim(admin):
     await admin.enable(ADMIN, TARGET)
     fake_snapshot(admin)
     assert await admin.daily() == "complete"
+
+
+@pytest.mark.parametrize("change", ["disable", "midnight"])
+async def test_last_authority_check_cannot_send_an_obsolete_page(admin, database, change):
+    fake_snapshot(admin)
+    authorized = admin._authorized
+    changed = False
+
+    async def recheck(row):
+        nonlocal changed
+        async with database() as session:
+            current = await session.get(ContestPush, row.scene)
+        if current.last_status == "sending" and not changed:
+            changed = True
+            if change == "disable":
+                await admin.disable(ADMIN)
+            else:
+                admin.clock = lambda: NOW + 86400
+        return await authorized(row)
+
+    admin._authorized = recheck
+    await admin.daily()
+    assert changed
+    admin.reply.send_to.assert_not_awaited()
 
 
 @pytest.mark.parametrize("reason", ["revoke", "midnight", "cancel"])
