@@ -71,3 +71,27 @@ OBot 自行渲染的图片（如帮助图、资料卡）使用 `backend/framewor
 状态必须来自实际接口：没有机器人连接时显示“尚未连接”，没有处理记录时显示空状态，不填充演示统计。用户界面只展示当前可操作内容；权限检查、凭据与会话细节留在开发文档。绑定页不回显已有密码，提交后清空输入。
 
 新增工具沿用主题变量、工具清单和共享外壳，只增加自己的视图与业务内容。EP 来源说明保留在样式和组件文件中，后续调整优先修改公共变量，避免每个工具维护另一套视觉系统。
+
+## Takumi 自绘接口
+
+Python 3.12，`takumi-py==0.5.0`。先执行 `git submodule update --init --recursive`，再执行 `uv sync --locked --extra render`。这里使用 [Na1co Sans 6598bdd](https://github.com/Floating-Ocean/na1co-sans/tree/6598bdde1e4db1ea4c310cc224832193f035abd0) 替代旧引擎依赖自带的 OPPOSans。字体按 SIL OFL 1.1 分发，由 `apps/bot/framework/views/assets/na1co-sans` 独立锁定。两种 wheel 均随附 Medium、Bold、Black 三个原始 TTF 和 OFL.txt，绘图不依赖系统字体或 Peeper 的目录。渐变目录来自 Easy-Pixie 0.0.10 随附的 uiGradients，396 项保持原顺序，许可见 `views/assets/GRADIENTS-LICENSE.txt`。
+
+在 `framework/views/` 定义可导入的无状态类。注册和调用仍走 `renderer.register`、`render` / `render_pages`，由调用者按原顺序发送并处理图片不可用时的文字回复。
+
+```python
+from framework.views.takumi import TakumiBackend, template
+
+
+class NoticeBackend(TakumiBackend):
+    def pages(self, engine, model):
+        def body(rows):
+            return template("{% for row in rows %}<p>{{ row }}</p>{% endfor %}", rows=rows)
+
+        yield from engine.paginate(model["rows"], body, title=model["title"])
+```
+
+单页可直接 `yield engine.card(body, title=...)`。模板和 CSS 由开发者固定，文本通过自动转义的模板变量传入。动态颜色限已校验色值。头像和缩略图用 `engine.image(data, max_side=512)` 预处理，支持 PNG、JPEG、GIF、WebP，输入限 8 MiB 和 4194304 像素，保留透明通道。视图不请求网络。传入纯文本时直接转义，只有 `template` 的返回值作为嵌套模板使用。
+
+每个任务在独立解释器里创建一个引擎。使用现有 JobQueue 的并发、超时和取消回收，不再排第二次队。测量和绘制共用编译后的文档，页脚参与测量；单页超过 8192 边长或 2400 万像素时按完整条目分页，单条放不下则回退文字。单张 PNG 另受产物字节上限约束。第三方图片沿用独立输出路径。
+
+用 `uv run --locked --extra render pytest -q apps/bot/tests/test_takumi.py apps/bot/tests/test_render_processes.py` 在临时数据库里生成合成中文图片并检查授权、分页、尺寸、队列、超时、取消和失败恢复。
