@@ -86,3 +86,16 @@ def test_help_parameter_notation_aliases_permissions_and_injection():
     assert not block.xpath("//img")
     assert "别名：/历史" in block.text_content() and "示例：/历史 2026-01-01" in block.text_content()
     assert "{{ unsafe }}" in block.text_content()
+
+
+def test_help_long_enum_wraps_between_choices_without_losing_separators():
+    command = layout_model((1,))["groups"][0]["commands"][0]
+    command["usage"] = "/fun.mc.gamemode survival|creative|adventure|spectator"
+    block = html.fromstring(command_block(command))
+    spans = block.xpath("//div[@class='usage']/span")
+    assert "".join(part.text for part in spans) == command["usage"]
+    assert [part.text for part in spans[1:]] == ["creative|", "adventure|", "spectator"]
+    command["usage"] = "/test <a|b> [x|y]"
+    block = html.fromstring(command_block(command))
+    assert block.xpath("//span[@class='param required']/text()") == ["a|", "b"]
+    assert block.xpath("//span[@class='param optional']/text()") == ["x|", "y"]

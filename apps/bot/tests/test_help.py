@@ -14,7 +14,7 @@ from framework.models import ImageArtifact
 from framework.responses import text_chunks
 from framework.runtime import Services
 from framework.services.help import HelpService
-from framework.views.help import MAX_HEIGHT, HelpBackend
+from framework.views.help import CATEGORY_GAP, MAX_HEIGHT, HelpBackend
 from framework.views.layout import fits
 from framework.views.takumi import CardRenderer
 
@@ -321,3 +321,19 @@ async def test_explicit_text_help_never_invokes_renderer(tmp_path, database):
         assert isinstance(result, str) and "/help" in result and "/maintenance.status" not in result
     finally:
         await services.close()
+
+
+def test_long_catalog_uses_space_before_large_categories_and_balances_the_whole_reply():
+    # A short first section followed by a category larger than one column used to
+    # leave most of the first column blank and force a nearly empty second page.
+    model = layout_model((2, 17, 10, 4, 9, 3, 2, 2, 1, 2))
+    renderer = CardRenderer()
+    _, pages = HelpBackend().layout(renderer, model)
+    assert len(pages) == 1 and len(pages[0]) == 4
+    assert len(pages[0][0]) == 2
+    assert pages[0][0][-1].title == pages[0][1][0].title
+    assert flatten_ids(pages) == [c["id"] for group in model["groups"] for c in group["commands"]]
+    heights = [sum(g.height for g in col) + CATEGORY_GAP * (len(col) - 1) for col in pages[0]]
+    assert min(heights) > max(heights) * 0.8
+    (image,) = HelpBackend().pages(renderer, model)
+    assert fits(image.width, image.height)
