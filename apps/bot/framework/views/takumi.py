@@ -1,65 +1,59 @@
-"""Worker-local HTML cards. Importing a backend does not import native libraries."""
+"""OBot card layout and pagination. Backends receive a worker-local CardRenderer."""
 
-from base64 import b64encode
-from dataclasses import dataclass
+import re
 from functools import cache, lru_cache
-from io import BytesIO
 from math import ceil
 from pathlib import Path
-from struct import unpack_from
 
 from ..clients.renderer import RenderedImage
+from ..rendering.engine import Engine, raster_image
 from .footer import CardFooter
 from .gradients import ASSETS, Gradient, pick_gradient
-from .layout import MAX_EDGE, fits
+
+TEMPLATES = Path(__file__).with_name("templates")
 
 
 @cache
 def _environment():
-    from jinja2 import Environment, StrictUndefined
+    from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-    return Environment(autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
+    return Environment(
+        loader=FileSystemLoader(TEMPLATES),
+        autoescape=True,
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
 
 
-@lru_cache(maxsize=32)
-def _compile(source: str):
-    return _environment().from_string(source)
+@lru_cache(maxsize=128)
+def _path(name: str, extension: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*[.]" + extension, name):
+        raise ValueError("Invalid view path")
+    file = (TEMPLATES / name).resolve()
+    if not file.is_relative_to(TEMPLATES) or not file.is_file():
+        raise ValueError("Unknown view")
+    return name
 
 
-def template(source: str, **values):
-    """Use static, developer-authored templates. Plain strings are always escaped."""
+def view(name: str, /, **values):
+    """Only developer-authored files are templates. Values are never re-parsed."""
     from markupsafe import Markup
 
-    return Markup(_compile(source).render(**values))
+    return Markup(_environment().get_template(_path(name, "html")).render(**values))
 
 
-@cache
-def _card_template():
-    return Path(__file__).with_name("card.html").read_text(encoding="utf-8")
+class CardRenderer:
+    """Supply the shared OBot canvas to the view's escaped body and stylesheet."""
 
-
-@dataclass(frozen=True)
-class _Page:
-    document: object
-    width: int
-    height: int
-
-    @property
-    def fits(self):
-        return fits(self.width, self.height)
-
-
-class Engine:
-    """One native renderer per worker invocation, shared by all pages of that job."""
+    image = staticmethod(raster_image)
 
     def __init__(self):
-        from takumi_py import FontResource, Renderer
-
-        self._renderer = Renderer(load_default_fonts=False, cache_max_bytes=16 * 1024 * 1024)
         directory = ASSETS / "na1co-sans" / "ttf"
-        for weight, face in ((500, "Medium"), (700, "Bold"), (900, "Black")):
-            path = directory / f"Na1coSans-{face}.ttf"
-            self._renderer.register_font(FontResource(path.read_bytes(), name="Na1coSans", weight=weight))
+        self._engine = Engine(
+            ("Na1coSans", weight, directory / f"Na1coSans-{face}.ttf")
+            for weight, face in ((500, "Medium"), (700, "Bold"), (900, "Black"))
+        )
         self._gradients = {}
 
     def gradient(self, *, dark=False) -> Gradient:
@@ -67,20 +61,43 @@ class Engine:
             self._gradients[dark] = pick_gradient(dark=dark)
         return self._gradients[dark]
 
-    @staticmethod
-    def image(data: bytes, max_side: int = 512) -> str:
-        """Accept raster bytes only, never a URL or untrusted SVG/HTML."""
+    def optional_image(self, data, *, max_side=512):
         from PIL import Image
 
-        if not data or len(data) > 8 * 1024 * 1024 or not 0 < max_side <= 2048:
-            raise ValueError("Invalid image input")
-        with Image.open(BytesIO(data), formats=("PNG", "JPEG", "GIF", "WEBP")) as source:
-            if source.width * source.height > 4 * 1024 * 1024:
-                raise ValueError("Image input exceeds pixel budget")
-            source.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-            output = BytesIO()
-            source.convert("RGBA").save(output, format="PNG")
-        return "data:image/png;base64," + b64encode(output.getbuffer()).decode("ascii")
+        if not data:
+            return None
+        try:
+            return self.image(data, max_side)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            return None
+
+    def fit_size(self, values, width, size, minimum):
+        """Keep a shared weight and size for a row of metrics. Wrap if the minimum still overflows."""
+        widest = 0
+        for value in values:
+            html = view("shared/width.html", value=value, size=size)
+            widest = max(widest, self._engine.measure(html).width)
+        return size if widest <= width else max(minimum, int(size * width / widest))
+
+    def measure_blocks(self, blocks, *, width, stylesheet="", dark=False):
+        """Measure independent sections at their view's column width in one layout pass."""
+        if not blocks:
+            return []
+        html = view(
+            "shared/measure.html",
+            blocks=blocks,
+            dark=dark,
+            width=width,
+            colors=self.gradient(dark=dark).colors,
+            veil="#090909ee" if dark else "#ffffffb2",
+            stylesheet=_path(stylesheet, "css") if stylesheet else "",
+        )
+        root = self._engine.measure(html, width=width)
+        # shared/measure.html has one element for each block under html > body > main.
+        nodes = root.children[0].children[0].children
+        if len(nodes) != len(blocks):
+            raise ValueError("Each block must have a single root element")
+        return [ceil(node.height) for node in nodes]
 
     def prepare(
         self,
@@ -92,18 +109,13 @@ class Engine:
         dark=False,
         tips="",
         gradient=None,
-        css="",
+        stylesheet="",
         page=1,
         total=1,
-    ) -> _Page:
-        """Measure the same compiled document used for drawing, including its footer."""
-        from markupsafe import Markup
-
-        if not 256 < width <= MAX_EDGE:
-            raise ValueError("Invalid card width")
+    ):
         gradient = gradient or self.gradient(dark=dark)
-        html = template(
-            _card_template(),
+        html = view(
+            "shared/card.html",
             body=body,
             title=title,
             tips=tips,
@@ -112,42 +124,33 @@ class Engine:
             colors=gradient.colors,
             veil="#090909ee" if dark else "#ffffffb2",
             credits=CardFooter.lines(detail or f"配色 {gradient.name}", page=page, total=total),
-            css=Markup(css),  # Static styles supplied by the backend only.
+            stylesheet=_path(stylesheet, "css") if stylesheet else "",
         )
-        doc = self._renderer.compile_html(html)
-        node = self._renderer.measure_compiled(
-            doc.node, stylesheets=doc.stylesheets, width=width, height=None, lang="zh-CN"
-        )
-        return _Page(doc, width, ceil(node.height))
+        return self._engine.prepare(html, width)
 
-    def draw(self, page: _Page) -> RenderedImage:
-        if not page.fits:
-            raise ValueError("Card exceeds image size limit")
-        doc = page.document
-        png = self._renderer.render_compiled(
-            doc.node, stylesheets=doc.stylesheets, width=page.width, height=None, lang="zh-CN", format="png"
-        )
-        width, height = unpack_from(">II", png, 16)
-        if width != page.width or height > page.height or not fits(width, height):
-            raise ValueError("Unexpected card dimensions")
-        return RenderedImage(png, "image/png", width, height)
+    def draw(self, page):
+        return self._engine.draw(page)
 
     def card(self, body, **options) -> RenderedImage:
         return self.draw(self.prepare(body, **options))
 
     def paginate(self, items, make_body, **options):
         """Split ordered rows at complete entries. A single oversized entry fails safely."""
+        yield from self.flow(items, lambda rows: self.prepare(make_body(rows), **options))
+
+    def flow(self, items, prepare):
+        """Allow a view to select its column count and heading per candidate page."""
         if not items:
             raise ValueError("No entries to draw")
         start = 0
         while start < len(items):
             stop = len(items)
-            page = self.prepare(make_body(items[start:stop]), **options)
+            page = prepare(items[start:stop])
             if not page.fits:
                 good, bad = start, stop
                 while good + 1 < bad:
                     middle = (good + bad) // 2
-                    trial = self.prepare(make_body(items[start:middle]), **options)
+                    trial = prepare(items[start:middle])
                     if trial.fits:
                         good, page = middle, trial
                     else:
@@ -162,11 +165,11 @@ class Engine:
 class TakumiBackend:
     """Only this importable descriptor and the plain input model cross the process boundary."""
 
-    def pages(self, engine, model):
+    def pages(self, renderer: CardRenderer, model):
         raise NotImplementedError
 
     def render_pages(self, model):
-        return self.pages(Engine(), model)
+        return self.pages(CardRenderer(), model)
 
     def render(self, model):
         pages = iter(self.render_pages(model))
