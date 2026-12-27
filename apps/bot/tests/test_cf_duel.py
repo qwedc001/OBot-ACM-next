@@ -273,3 +273,24 @@ async def test_duel_concurrent_settlement(cf_duel_service, mock_cf_client, datab
         assert len(ptt_a.contest_history) == 1
         assert len(ptt_b.contest_history) == 1
 
+
+
+async def test_new_filter_survives_pairing_and_is_replaced_when_claimed(cf_duel_service, mock_cf_client):
+    sender, receiver = make_context(USER_A_ID), make_context(USER_B_ID)
+    ok, _ = await cf_duel_service.challenge(sender, "1500", "math", newer_only=True)
+    assert ok
+    async with cf_duel_service.session_factory() as session:
+        duel = await cf_duel_service.get_active_duel_for_user(session, USER_A_ID)
+        code = duel.pair_code
+    old = {"contestId": 999, "index": "A", "name": "old", "rating": 1500}
+    mock_cf_client.get_problemset.return_value = [old]
+    ok, message = await cf_duel_service.accept(receiver, code)
+    assert not ok and "1000" in message
+    mock_cf_client.get_problemset.assert_awaited_with("math")
+    current = {**old, "contestId": 1000}
+    mock_cf_client.get_problemset.return_value = [old, current]
+    ok, _ = await cf_duel_service.accept(receiver, code)
+    assert ok
+    async with cf_duel_service.session_factory() as session:
+        duel = await cf_duel_service.get_active_duel_for_user(session, USER_A_ID)
+        assert duel.problem == current

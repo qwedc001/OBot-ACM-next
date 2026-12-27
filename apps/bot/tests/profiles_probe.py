@@ -37,7 +37,13 @@ async def main():
         catalog.configure_separator(separator)
         services = configure_services(Settings(obot_data_dir=root / "data"))
         install_lifecycle(services)
-        for plugin in ("plugins.maintenance", "plugins.help", "plugins.board", "plugins.profiles"):
+        for plugin in (
+            "plugins.maintenance",
+            "plugins.help",
+            "plugins.board",
+            "plugins.profiles",
+            "plugins.cpfinder",
+        ):
             assert nonebot.load_plugin(plugin)
         driver = nonebot.get_driver()
         bot = Bot(driver._adapters["QQ"], "app", BotInfo(id="app", secret="synthetic"))
@@ -65,6 +71,11 @@ async def main():
                 event = GroupAtMessageCreateEvent.model_validate(payload)
             before = len(calls)
             await handle_event(bot, event)
+            if text == "/help text cp":
+                pages = [call["content"] for call in calls[before:]]
+                assert pages and all(0 < len(page) <= 1500 for page in pages)
+                assert "".join(pages).count("当前可用") == 1
+                return "".join(pages)
             assert len(calls) == before + 1, (text, role, calls[before:])
             return calls[-1]["content"]
 
@@ -123,6 +134,84 @@ async def main():
                     assert "指令匹配失败 /hel，请检查指令语法后重试。" in unknown
                     assert "/help —" in unknown
                     assert unknown.rstrip().endswith("使用 /help 查看可用指令。")
+                with (
+                    patch.object(services.standings, "codeforces", AsyncMock(return_value="cf-board")) as cf,
+                    patch.object(services.standings, "nowcoder", AsyncMock(return_value="nk-board")) as nk,
+                    patch.object(
+                        services.contests, "listing", AsyncMock(return_value=("list-ok",))
+                    ) as listing,
+                    patch.object(
+                        services.cf_duel, "challenge", AsyncMock(return_value=(True, "paired"))
+                    ) as duel,
+                    patch.object(services.cpcfinder, "reply", AsyncMock(return_value="xcpc")) as cpc,
+                    patch.object(
+                        services.cf_binding, "confirm_binding", AsyncMock(return_value=(True, "bound"))
+                    ),
+                    patch.object(services.cf_duel, "get_user_ptt", AsyncMock(return_value=(800, [500, 800]))),
+                    patch.object(
+                        services.clients.atcoder, "pick_problem", AsyncMock(return_value=None)
+                    ) as atc,
+                    patch.object(
+                        services.clients.codeforces, "get_user_submissions", AsyncMock(return_value=[])
+                    ) as recent,
+                ):
+                    assert "/cf standing" in await request("/help text cf", "member")
+                    assert "/nk standing-name" in await request("/help text nk", "private")
+                    binding = await request("/cf bind", "member")
+                    assert "潜力值：800" in binding and "对战数：2" in binding
+                    for action in ("status", "stand", "standing", "standings"):
+                        assert "cf-board" in await request(f"/cf {action} tourist 2057", "member")
+                        cf.assert_awaited_with("tourist", "2057")
+                    for invalid in ("/cf stand tourist", "/cf stand user 1 extra"):
+                        assert "指令匹配失败" in await request(invalid, "private")
+                    assert cf.await_count == 4
+                    with patch.object(services.cf_binding, "unbind", AsyncMock()) as unbind:
+                        for invalid in ("/cf standing Alice 2057 unbind", "/cf duel finish giveup"):
+                            assert "指令匹配失败" in await request(invalid, "member")
+                        unbind.assert_not_awaited()
+                        assert cf.await_count == 4
+                    assert "nk-board" in await request('/nc stand Alice "Camp A"', "member")
+                    nk.assert_awaited_with("Alice", "Camp A")
+                    assert "nk-board" in await request('/nk standing-name 123 "Camp A"', "private")
+                    nk.assert_awaited_with("123", "Camp A", by_name=True)
+                    assert "nk-board" in await request("/nk standing 123", "private")
+                    nk.assert_awaited_with("123", None)
+                    for source in ("cf", "atc", "nk"):
+                        for action in ("contest", "contests"):
+                            assert "list-ok" in await request(f"/{source} {action}", "member")
+                            assert listing.await_args.kwargs["source"] == source
+                    for command in ("start dp 1600-1800 new", "challenge 1600-1800 dp new"):
+                        assert "paired" in await request("/cf duel " + command, "member")
+                        assert duel.await_args.args[1:] == ("1600-1800", "dp")
+                        assert duel.await_args.kwargs == {"newer_only": True}
+                    assert "重复" in await request("/cf duel start dp new new", "member")
+                    assert duel.await_count == 2
+                    for kind in ("common", "sp", "ahc"):
+                        assert "未找到" in await request(f"/atc prob {kind} 900", "member")
+                        atc.assert_awaited_with(kind, "900")
+                    assert "未提交" in await request("/cf recent tourist 99", "member")
+                    recent.assert_awaited_once_with("tourist", count=99)
+                    for number in ("0", "100", "1.5", "-1"):
+                        assert "1–99" in await request("/cf recent tourist " + number, "member")
+                    assert recent.await_count == 1
+                    for alias in (
+                        "cpcfind",
+                        "xcpcfind",
+                        "cpcfd",
+                        "xcpcfd",
+                        "acm",
+                        "icpc",
+                        "ccpc",
+                        "大学生程序设计竞赛",
+                    ):
+                        assert "xcpc" in await request(f"/{alias} Alice University", "member")
+                        assert cpc.await_args.args[1:] == ("Alice", "University")
+                    assert "指令匹配失败" in await request("/cpc Alice school test", "member")
+                    assert cpc.await_count == 8
+                    assert "xcpc" in await request('/cpc Alice "school test"', "member")
+                    assert cpc.await_args.args[1:] == ("Alice", "school test")
+                    assert "xcpc" in await request('/cpc team "school test"', "member")
+                    assert cpc.await_args.kwargs["mode"] == "team"
                 assert services.telemetry.counts.get("failed", 0) == 0
                 print(json.dumps({"ok": True, "everyone": True, "aliases": True, "help": True}))
         finally:

@@ -155,6 +155,13 @@ async def main():
                         ("/cp.board yesterday privateOJ", "full", None, "AC"),
                         ("/board history 2026-01-01 privateOJ", "full", "2026-01-01", "AC"),
                         ("/board verdict WA privateOJ", "now", None, "WA"),
+                        ("/today privateOJ", "now", None, "AC"),
+                        ("/今日题数 privateOJ", "now", None, "AC"),
+                        ("/full privateOJ", "full", None, "AC"),
+                        ("/昨日总榜 privateOJ", "full", None, "AC"),
+                        ("/往期总榜 2026-01-01 privateOJ", "full", "2026-01-01", "AC"),
+                        ("/评测榜单 WrongAnswer privateOJ", "now", None, "WrongAnswer"),
+                        ('/verdict "Time Limit Exceeded" privateOJ', "now", None, "Time Limit Exceeded"),
                     ]:
                         messages = await request(invocation)
                         assert len(messages) == 2
@@ -188,6 +195,11 @@ async def main():
                     assert user.await_args.args[1:] == ("name", "Alice Smith", "privateOJ")
                     res = await request("/board user id 2 privateOJ")
                     assert any("profile" in str(msg) for msg in res)
+                    assert user.await_args.args[1:] == ("id", "2", "privateOJ")
+                    res = await request('/用户 name "Alice Smith" privateOJ')
+                    assert any("profile" in str(msg) for msg in res)
+                    assert user.await_args.args[1:] == ("name", "Alice Smith", "privateOJ")
+                    res = await request("/user id 2 privateOJ")
                     assert user.await_args.args[1:] == ("id", "2", "privateOJ")
                 assert "已注册" in str((await request("/board push status", group=True, role="admin"))[0])
                 assert "权限不足" in str((await request("/board push status", group=True))[0])

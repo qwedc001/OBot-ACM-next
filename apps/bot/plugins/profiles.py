@@ -1,18 +1,22 @@
 """Public profile templates: native parsing, one handler for each platform."""
 
+import re
+
 from arclet.alconna import Args, Subcommand
 from nonebot.adapters import Bot
 from nonebot.plugin import PluginMetadata
 
 from framework.catalog import CommandSpec, catalog
+from framework.clients.atcoder import CONTEST_TYPES
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
-from framework.messages import Image
+from framework.messages import Image, Message, Text
+from framework.responses import text_chunks
 
 __plugin_meta__ = PluginMetadata(
     name="竞赛账号",
     description="Codeforces、AtCoder 与牛客公开资料卡、题目检索、抽题、绑定及榜单查询",
-    usage="/cf user <账号标识>；/cf prob [tag] [rating] [new]；/cf recent <handle> [count]；/cf tags；/cf bind [handle]；/cf unbind；/atc user <账号标识>；/atc prob [abc|arc|agc] [diff]；/nk user <账号标识>；/nk standing <ID> [handle]",
+    usage="/cf user <账号标识>；/cf prob [tag] [rating] [new]；/cf recent <handle> [count]；/cf tags；/cf bind [handle]；/cf unbind；/cf standing <handle> <比赛ID>；/atc user <账号标识>；/atc prob [比赛类型] [diff]；/nk user <账号标识>；/nk standing <ID> [handle]",
     type="application",
     supported_adapters=None,
 )
@@ -38,21 +42,22 @@ def profile_command(
     extra_usage: tuple[str, ...] = (),
     extra_examples: tuple[str, ...] = (),
 ):
-    usage_lines = [f"/{name} user <账号标识>", *extra_usage]
-    example_lines = [f"/{name} user {example}", *extra_examples]
+    usage_lines = [f"/{name} user <账号标识>", f"/{name} contest", *extra_usage]
+    example_lines = [f"/{name} user {example}", f"/{name} contest", *extra_examples]
     spec = CommandSpec(
         id=f"cp.{name}",
         plugin_id="cp",
         name=name,
         aliases=aliases,
         example_alias=aliases[0],
-        summary=f"查询公开账号资料卡（{label}）",
+        summary=f"{label} 公开账号、比赛和竞赛工具",
         usage="\n".join(usage_lines),
         examples=tuple(example_lines),
     )
     matcher = template_command(
         spec,
         Subcommand("user", Args["handle", str], alias=("identity", "id", "card", "info")),
+        Subcommand("contest", alias=("contests",)),
         *subcommands,
         priority=10,
         block=True,
@@ -61,6 +66,17 @@ def profile_command(
     @matcher.assign("$main")
     async def handle_profile_help(reply: Reply):
         await reply.finish(catalog.command_help(spec))
+
+    @matcher.assign("contest")
+    async def handle_platform_contests(
+        bot: Bot, context: CommandContext, services: BotServices, reply: Reply
+    ):
+        messages = await services.contests.listing(
+            context, today=False, source=name, image_available=reply.supports(bot.adapter.get_name(), Image)
+        )
+        for message in messages:
+            await reply.send(message)
+        await reply.finish()
 
     return matcher
 
@@ -77,11 +93,13 @@ cf = profile_command(
         Args["arg1?", str]["arg2?", str]["arg3?", str],
         alias=("pick", "problem"),
     ),
-    Subcommand("recent", Args["handle", str]["count?", int]),
+    Subcommand("recent", Args["handle", str]["count", str, "5"]),
+    Subcommand("logo", alias=("icon",)),
+    Subcommand("standing", Args["handle", str]["contest_id", str], alias=("standings", "stand", "status")),
     Subcommand("tags", alias=("tag",)),
     Subcommand(
         "duel",
-        Subcommand("challenge", Args["rating_range?", str]["tag?", str], alias=("start",)),
+        Subcommand("challenge", Args["arg1?", str]["arg2?", str]["arg3?", str], alias=("start",)),
         Subcommand("accept", Args["pair_code", str]),
         Subcommand("finish"),
         Subcommand("giveup", alias=("cancel",)),
@@ -90,9 +108,12 @@ cf = profile_command(
         "/cf bind [handle]",
         "/cf unbind",
         "/cf prob [tag] [rating] [new]",
-        "/cf recent <handle> [count]",
+        "/cf recent <handle> [数量 1–99]",
+        "/cf standing <handle> <比赛ID>",
+        "/cf logo",
         "/cf tags",
-        "/cf duel challenge [rating] [tag]",
+        "/cf duel challenge [rating] [tag] [new]",
+        "/cf duel start [tag] [rating] [new]",
         "/cf duel accept <pair_code>",
         "/cf duel finish",
         "/cf duel giveup",
@@ -101,6 +122,8 @@ cf = profile_command(
         "/cf bind tourist",
         "/cf prob dp 1800",
         "/cf recent tourist 5",
+        "/cf standing tourist 2057",
+        "/cf duel start dp 1600-1800 new",
         "/cf tags",
         "/cf duel challenge 1600-1800 math",
         "/cf duel accept 1234",
@@ -112,7 +135,7 @@ atc = profile_command(
     ("atc", "atcoder"),
     "tourist",
     Subcommand("prob", Args["contest_type?", str]["diff?", str], alias=("problem", "pick")),
-    extra_usage=("/atc prob [比赛类型] [难度/范围]",),
+    extra_usage=("/atc prob [common|abc|arc|agc|ahc|sp|all] [难度/范围]",),
     extra_examples=("/atc prob abc 800-1200",),
 )
 nk = profile_command(
@@ -121,8 +144,17 @@ nk = profile_command(
     ("nk", "nc", "nowcoder"),
     "123456",
     Subcommand("standing", Args["contest_id", str]["handle?", str], alias=("standings", "stand", "status")),
-    extra_usage=("/nk standing <比赛ID> [用户标识]",),
-    extra_examples=("/nk standing 98765", "/nk standing 98765 tourist"),
+    Subcommand("standing-name", Args["handle", str]["contest_name", str]),
+    extra_usage=(
+        "/nk standing <比赛ID> [用户标识]",
+        "/nk standing <用户> <比赛名>",
+        "/nk standing-name <用户> <比赛名>",
+    ),
+    extra_examples=(
+        "/nk standing 98765",
+        '/nk standing tourist "牛客暑期多校"',
+        '/nk standing-name 1234 "牛客暑期多校"',
+    ),
 )
 
 
@@ -149,6 +181,9 @@ async def handle_codeforces_bind(
         success, msg, _ = await services.cf_binding.start_binding(context, handle)
     else:
         success, msg = await services.cf_binding.confirm_binding(context)
+        if success:
+            ptt, history = await services.cf_duel.get_user_ptt(context.actor.id)
+            msg += f"\n潜力值：{ptt} · 对战数：{len(history)}"
     await reply.finish(msg)
 
 
@@ -167,37 +202,60 @@ async def handle_codeforces_prob(
     arg2: str | None = None,
     arg3: str | None = None,
 ):
-    args = [a for a in (arg1, arg2, arg3) if a is not None]
-    tag, rating, newer = None, None, False
-    for a in args:
-        if a.lower() == "new":
-            if newer:
-                await reply.finish("重复的参数: new")
-            newer = True
-        elif is_rating_range(a):
-            if rating is not None:
-                await reply.finish(f"冲突的难度参数: {rating} 与 {a}")
-            rating = a
-        else:
-            if tag is not None:
-                await reply.finish(f"冲突的标签参数: {tag} 与 {a}")
-            tag = a
-
-    success, msg, _ = await services.cf_problem.pick_problem(tag=tag, rating_range=rating, newer_only=newer)
+    try:
+        tag, rating, newer = problem_filters(arg1, arg2, arg3)
+    except ValueError as error:
+        await reply.finish(str(error))
+    _, msg, _ = await services.cf_problem.pick_problem(tag=tag, rating_range=rating, newer_only=newer)
     await reply.finish(msg)
+
+
+def problem_filters(*values):
+    """The two legacy parameter orders describe the same three filters."""
+    tag, rating, newer = None, None, False
+    for value in values:
+        if value is None:
+            continue
+        if value.lower() == "new":
+            if newer:
+                raise ValueError("重复的参数：new")
+            newer = True
+        elif is_rating_range(value):
+            if rating is not None:
+                raise ValueError("请只指定一个难度或难度区间。")
+            rating = value
+        else:
+            if tag is not None or len(value) > 64:
+                raise ValueError("请只指定一个不超过 64 字的标签。")
+            tag = value
+    return tag, rating, newer
+
+
+async def send_text(reply, text):
+    for chunk in text_chunks(text):
+        await reply.send(chunk)
+    await reply.finish()
 
 
 @cf.assign("recent")
-async def handle_codeforces_recent(
-    context: CommandContext,
-    services: BotServices,
-    reply: Reply,
-    handle: str,
-    count: int | None = None,
-):
-    actual_count = count if count is not None else 5
-    success, msg = await services.cf_problem.get_recent_submissions(handle, actual_count)
-    await reply.finish(msg)
+async def handle_codeforces_recent(services: BotServices, reply: Reply, handle: str, count: str = "5"):
+    if not re.fullmatch(r"[0-9]{1,2}", count):
+        await reply.finish("提交数量须为 1–99 之间的整数。")
+    _, msg = await services.cf_problem.get_recent_submissions(handle, int(count))
+    await send_text(reply, msg)
+
+
+@cf.assign("standing")
+async def handle_codeforces_standing(services: BotServices, reply: Reply, handle: str, contest_id: str):
+    await send_text(reply, await services.standings.codeforces(handle, contest_id))
+
+
+@cf.assign("logo")
+async def handle_codeforces_logo(bot: Bot, services: BotServices, reply: Reply):
+    url = services.clients.codeforces.logo_url
+    if reply.supports(bot.adapter.get_name(), Image):
+        await reply.finish(Message(Text("[Codeforces] 网站图标"), Image(url)))
+    await reply.finish(url)
 
 
 @cf.assign("tags")
@@ -217,10 +275,15 @@ async def handle_codeforces_duel_challenge(
     context: CommandContext,
     services: BotServices,
     reply: Reply,
-    rating_range: str | None = None,
-    tag: str | None = None,
+    arg1: str | None = None,
+    arg2: str | None = None,
+    arg3: str | None = None,
 ):
-    success, msg = await services.cf_duel.challenge(context, rating_range, tag)
+    try:
+        tag, rating, newer = problem_filters(arg1, arg2, arg3)
+    except ValueError as error:
+        await reply.finish(str(error))
+    _, msg = await services.cf_duel.challenge(context, rating, tag, newer_only=newer)
     await reply.finish(msg)
 
 
@@ -263,8 +326,7 @@ async def handle_atcoder_prob(
     ctype = contest_type
     diff_str = diff
     # Difficulty string can contain digits, e.g. 1200, -800, -800--500, 1200-1600
-    # Contest type is one of abc, arc, agc, all
-    if ctype and ctype.lower() not in {"abc", "arc", "agc", "all"}:
+    if ctype and ctype.lower() not in CONTEST_TYPES:
         if not diff_str:
             diff_str = ctype
             ctype = None
@@ -321,37 +383,9 @@ async def handle_nowcoder_standing(
     contest_id: str,
     handle: str | None = None,
 ):
-    cid = contest_id.strip()
-    if not cid.isdigit():
-        await reply.finish("比赛 ID 必须为数字，例如 /nk standing 81596")
-        return
+    await send_text(reply, await services.standings.nowcoder(contest_id, handle))
 
-    try:
-        data = await services.clients.nowcoder.standings(cid, search_user_name=handle or "")
-    except Exception:
-        await reply.finish("获取牛客比赛榜单失败，请检查比赛 ID 是否正确或稍后重试。")
-        return
 
-    rank_data = data.get("rank_data", [])
-    rank_type = data.get("rank_type", "ICPC")
-
-    header = f"[NowCoder] 比赛 {cid} 榜单查询"
-    if handle:
-        header = f"[NowCoder] 比赛 {cid} 选手 {handle} 榜单查询"
-
-    if not rank_data:
-        if handle:
-            await reply.finish(f"{header}\n\n未找到选手 {handle} 的榜单数据。")
-        else:
-            await reply.finish(f"{header}\n\n暂无榜单数据。")
-        return
-
-    entries = [
-        services.clients.nowcoder.format_standing_entry(item, rank_type=rank_type)
-        for item in rank_data[:10]
-    ]
-    content = f"{header}\n\n" + "\n\n".join(entries)
-    if len(rank_data) > 10:
-        content += "\n\n最多展示 10 条榜单信息"
-
-    await reply.finish(content)
+@nk.assign("standing-name")
+async def handle_nowcoder_standing_name(services: BotServices, reply: Reply, handle: str, contest_name: str):
+    await send_text(reply, await services.standings.nowcoder(handle, contest_name, by_name=True))

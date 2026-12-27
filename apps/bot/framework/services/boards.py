@@ -37,6 +37,30 @@ ALIASES = {
     "FE": "Format Error",
     "HKD": "Hacked",
 }
+VERDICT_NAMES = {name.casefold().replace(" ", ""): code for code, name in ALIASES.items()}
+VERDICT_NAMES.update(
+    {
+        "rejected": "WA",
+        "rj": "WA",
+        "timeexceeded": "TLE",
+        "te": "TLE",
+        "memoryexceeded": "MLE",
+        "me": "MLE",
+        "outputexceeded": "OLE",
+        "oe": "OLE",
+        "challenged": "HKD",
+        "hk": "HKD",
+        "hc": "HKD",
+    }
+)
+
+
+def verdict_code(value: str) -> str:
+    key = re.sub(r"[\s_-]", "", value.casefold())
+    code = VERDICT_NAMES.get(key, key.upper())
+    if code not in ALIASES:
+        raise BoardError("评测类型可选：" + "、".join(ALIASES))
+    return code
 
 
 class BoardService(Service):
@@ -342,9 +366,7 @@ class BoardService(Service):
         target = day_string(day) if day else (now.date() - timedelta(days=mode == "full")).isoformat()
         if target > now.date().isoformat():
             raise BoardError("不能查询未来日期的榜单。")
-        verdict = verdict.upper()
-        if verdict not in ALIASES:
-            raise BoardError("评测类型可选：" + "、".join(ALIASES))
+        verdict = verdict_code(verdict)
         historical = target < (now.date() - timedelta(days=1)).isoformat()
         # --now owns today's login/collection. Seed yesterday's cache so the
         # official CLI can calculate ranks without re-fetching a fixed baseline.

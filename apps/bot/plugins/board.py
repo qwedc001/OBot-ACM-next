@@ -11,7 +11,6 @@ from nonebot.plugin import PluginMetadata
 from framework.board import BoardError
 from framework.catalog import CommandDirectory, CommandSpec, catalog
 from framework.clients.jobs import QueueClosed, QueueFull
-from framework.contracts import SceneKind
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
 from framework.integration.peeper_cli import PeeperCLIError
@@ -27,12 +26,23 @@ __plugin_meta__ = PluginMetadata(
     supported_adapters=None,
 )
 catalog.register_directory(CommandDirectory(("cp",), "算法竞赛"))
+BOARD_SHORTCUTS = {
+    alias: [action]
+    for action, aliases in (
+        ("today", ("今日题数", "today")),
+        ("yesterday", ("昨日总榜", "yesterday", "full")),
+        ("history", ("往期总榜", "往日总榜", "history")),
+        ("verdict", ("评测榜单", "verdict")),
+        ("user", ("用户", "user")),
+    )
+    for alias in aliases
+}
 board = template_command(
     CommandSpec(
         id="cp.board",
         plugin_id="cp",
         name="board",
-        aliases=("board",),
+        aliases=("board", *BOARD_SHORTCUTS),
         example_alias="board",
         summary="管理 HydroOJ 绑定并生成训练榜单；不带参数查看子指令",
         menu_label="训练榜单",
@@ -57,6 +67,7 @@ board = template_command(
         Subcommand("id", Args["uid", str]["name", str, None]),
         Subcommand("name", Args["username", str]["name", str, None]),
     ),
+    alias_arguments=BOARD_SHORTCUTS,
     priority=10,
     block=True,
 )
