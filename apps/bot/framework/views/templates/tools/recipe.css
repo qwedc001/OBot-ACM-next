@@ -1,0 +1,4 @@
+h1 { font-size: 82px; line-height: 1.18; margin-bottom: 64px; }
+.recipe { display: flex; flex-direction: column; gap: 18px; }
+.recipe h2 { font-size: 48px; margin-top: 26px; padding-bottom: 16px; border-bottom: 2px solid #00000029; }
+.recipe p { font-size: 36px; line-height: 1.46; }

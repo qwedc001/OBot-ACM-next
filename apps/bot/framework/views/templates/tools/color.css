@@ -1,0 +1,10 @@
+article { padding-top: 96px; padding-bottom: 96px; }
+.swatch { height: 692px; padding: 72px; border-radius: 64px; display: flex; flex-direction: column; }
+.origin { font-size: 36px; font-weight: 700; letter-spacing: 6px; }
+.name { margin-top: auto; font-size: 112px; line-height: 1.16; font-weight: 900; }
+.roman { margin-top: 16px; font-size: 40px; font-weight: 500; }
+.measurements { margin-top: 68px; display: flex; justify-content: space-between; align-items: center; }
+.values { display: flex; flex-direction: column; gap: 20px; }
+.line { display: flex; align-items: baseline; font-size: 48px; font-weight: 700; }
+.line b { width: 132px; font-size: 32px; color: #00000089; }
+footer { margin-top: 64px; }

@@ -1,0 +1,5 @@
+<div class="recipe">
+  {% for heading, text in rows %}
+    {% if heading %}<h2>{{ text }}</h2>{% else %}<p>{{ text }}</p>{% endif %}
+  {% endfor %}
+</div>

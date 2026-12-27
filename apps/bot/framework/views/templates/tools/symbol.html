@@ -1,0 +1,6 @@
+{% macro symbol(code) %}
+<svg width="{{ code.pixels }}" height="{{ code.pixels }}" viewBox="0 0 {{ code.side }} {{ code.side }}" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="{{ code.side }}" height="{{ code.side }}" fill="#fff"/>
+  <path d="{{ code.path }}" fill="#000"/>
+</svg>
+{% endmacro %}

@@ -38,6 +38,31 @@ async def check_fun(services, request, separator, root):
     assert "/rand cf" in await request("/help text rand", "member")
     assert "/rand atc" in await request("/rand", "private")
 
+    services.cards.colors = root / "colors"
+    services.cards.colors.mkdir()
+    (services.cards.colors / "nippon_traditional.json").write_text(
+        json.dumps([{"id": "sample", "name": "测试", "color": "#ff0000"}]), encoding="utf-8"
+    )
+    services.cards.dishes = root / "recipes"
+    services.cards.dishes.mkdir()
+    (services.cards.dishes / "番茄汤.md").write_text("# 汤\n## 原料\n- 番茄", encoding="utf-8")
+    (services.cards.dishes / "番茄面.md").write_text("# 面\n## 原料\n- 面条", encoding="utf-8")
+    assert "/rand color" in await request("/help text rand", "private")
+    assert "二维码" in await request("/help text 码", "member")
+    assert "请输入" in await request("/二维码", "member")
+    with patch.object(
+        services.clients.renderer, "render_pages", AsyncMock(side_effect=ImportError)
+    ) as render:
+        for name in ("color", "rand color", "色卡", f"fun{separator}color"):
+            assert "#FF0000" in await request(f"/{name} jp", "member")
+        assert "序号" in await request("/我饿了 番茄", "private")
+        assert "面条" in await request("/做菜 番茄 2", "member")
+        assert "无法发送" in await request("/qr Hello World", "private")
+        assert render.await_args.args[2] == {"text": "Hello World"}
+        original = '{"name": "Ada  Z"}\n123'
+        assert "无法发送" in await request(f"!fun{separator}qr {original}", "member")
+        assert render.await_args.args[2] == {"text": original}
+
     services.fun.answers = root / "fixture.json"
     assert "<empty>" in await request("/答案之书", "private")
     assert "资源缺失" in await request("/dazs 刷题吗", "member")
@@ -149,7 +174,10 @@ async def main():
             before = len(calls)
             await handle_event(bot, event)
             sent = calls[before:]
-            assert len(sent) == chunks, (command, sent)
+            if chunks is None:
+                assert sent and all(0 < len(call["content"]) <= 1510 for call in sent)
+            else:
+                assert len(sent) == chunks, (command, sent)
             assert all(call["msg_type"] == 0 for call in sent)
             return "".join(call["content"] for call in sent)
 
@@ -178,11 +206,11 @@ async def main():
                         reply = await request("/" + name, role)
                         assert "[Hitokoto]\n今天也要开心地 AC。\nBy 「训练日记」" in reply
                         assert ("<@user>" in reply) == (role != "private")
-                    help_text = await request("/help text", role)
+                    help_text = await request("/help text", role, chunks=None)
                     assert f"/fun{separator}hitokoto" in help_text
                     assert f"/maintenance{separator}whoami" in help_text
                     assert f"/maintenance{separator}ping" not in help_text
-                    directory = await request("/help text fun", role)
+                    directory = await request("/help text fun", role, chunks=None)
                     assert "趣味工具" in directory and "示例：/hitokoto" in directory
                     detail = await request("/help text 一言", role)
                     assert "来一句话" in detail

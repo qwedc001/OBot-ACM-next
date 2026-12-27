@@ -3,16 +3,18 @@
 from typing import Literal
 
 from arclet.alconna import Args, Arparma, ArparmaBehavior, StrMulti, Subcommand
+from nonebot.adapters import Bot, Event
 from nonebot.plugin import PluginMetadata
 
 from framework.catalog import CommandDirectory, CommandSpec, catalog
-from framework.integration.command_context import BotServices, Reply
+from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
+from framework.messages import Image
 from framework.responses import text_chunks
 
 __plugin_meta__ = PluginMetadata(
     name="趣味工具",
-    description="一言、随机选择与抽题、答案之书",
+    description="一言、随机选择与抽题、答案之书、色卡、二维码和菜谱",
     usage="/hitokoto；/选择茶还是咖啡；/打乱 这是一句话；/rand；/答案之书 问题",
     type="application",
     supported_adapters=None,
@@ -88,20 +90,28 @@ rand_spec = CommandSpec(
     name="rand",
     aliases=("rand",),
     example_alias="rand",
-    summary="抽整数、排列、一言或竞赛题",
+    summary="抽整数、排列、一言、色卡或竞赛题",
     usage=(
         "/rand num|int <下界> <上界>（均在 ±10 亿内）\n"
         "/rand seq <长度 1–500>\n"
+        "/rand color [zh|jp]\n"
         "/rand word|hitokoto|sentence\n"
         "/rand cf <标签或 all> [难度或区间] [new]\n"
         "/rand atc <比赛类型> [难度或区间]"
     ),
-    examples=("/rand num 1 100", "/rand seq 10", "/rand cf dp 1400-1600 new", "/rand atc abc 800"),
+    examples=(
+        "/rand num 1 100",
+        "/rand color jp",
+        "/rand seq 10",
+        "/rand cf dp 1400-1600 new",
+        "/rand atc abc 800",
+    ),
 )
 rand = template_command(
     rand_spec,
     SingleDraw(),
     Subcommand("num", Args["first", _INTEGER]["second", _INTEGER], alias=("int",)),
+    Subcommand("color", Args["scheme", str, ""]),
     Subcommand("seq", Args["size", _INTEGER]),
     Subcommand("word", alias=("hitokoto", "sentence")),
     Subcommand(
@@ -193,3 +203,68 @@ def fixed_reply(name: str, alias: str, response: str) -> None:
 fixed_reply("alive", "活着吗", "你猜捏")
 fixed_reply("seems", "似了吗", "？")
 fixed_reply("dead", "死了吗", "？？？")
+
+
+color = tool(
+    "color",
+    "随机查看中日传统色的色卡、色值与配色链接",
+    ("color", "颜色", "色", "来个颜色", "来个色卡", "色卡"),
+    Args["scheme", str, ""],
+    usage="/color [zh|jp]",
+    examples=("/color", "/色卡 jp"),
+)
+qr = tool(
+    "qr",
+    "把文本生成二维码，最多 1024 个 UTF-8 字节",
+    ("qr", "qrcode", "二维码", "码"),
+    Args["content", StrMulti, ""],
+    usage="/qr <文本>",
+    examples=("/qr https://example.org",),
+)
+cook = tool(
+    "cook",
+    "随机选菜或按菜名查找，多个结果按序号选择",
+    ("cook", "来道菜", "做菜", "菜", "饿了", "我饿了"),
+    Args["query", StrMulti, ""],
+    usage="/cook [菜名] [序号]",
+    examples=("/cook", "/做菜 鸡蛋 2"),
+)
+
+
+async def send_cards(reply, messages):
+    for message in messages:
+        await reply.send(message)
+    await reply.finish()
+
+
+def can_draw(bot, reply):
+    return reply.supports(bot.adapter.get_name(), Image)
+
+
+@color.assign("$main")
+async def color_handler(
+    bot: Bot, context: CommandContext, services: BotServices, reply: Reply, scheme: str = ""
+):
+    await send_cards(reply, await services.cards.color(context.actor, scheme, images=can_draw(bot, reply)))
+
+
+@rand.assign("color")
+async def random_color(
+    bot: Bot, context: CommandContext, services: BotServices, reply: Reply, scheme: str = ""
+):
+    await send_cards(reply, await services.cards.color(context.actor, scheme, images=can_draw(bot, reply)))
+
+
+@qr.assign("$main")
+async def qr_handler(bot: Bot, event: Event, context: CommandContext, services: BotServices, reply: Reply):
+    # Preserve payload quotes, interior whitespace and newlines after Alconna has matched the command.
+    parts = event.get_plaintext().strip().split(maxsplit=1)
+    content = parts[1] if len(parts) > 1 else ""
+    await send_cards(reply, await services.cards.qr(context.actor, content, images=can_draw(bot, reply)))
+
+
+@cook.assign("$main")
+async def cook_handler(
+    bot: Bot, context: CommandContext, services: BotServices, reply: Reply, query: str = ""
+):
+    await send_cards(reply, await services.cards.cook(context.actor, query, images=can_draw(bot, reply)))
