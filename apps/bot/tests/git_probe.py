@@ -22,6 +22,7 @@ async def main():
             _env_file=env,
             driver="~fastapi+~httpx+~websockets",
             qq_bots=[],
+            command_start={"/", "!"},
             superusers={"operator"},
             log_level="ERROR",
         )
@@ -105,6 +106,9 @@ async def main():
                     for name in ("uptime", "alive", "info.uptime"):
                         assert "暂未配置" in await content("/" + name, **options)
                     assert "指令匹配失败" in await content("/uptime https://example.org", **options)
+                    assert "暂未配置" in await content("!alive", **options)
+                    assert "/info.uptime" in await content("!help text info", **options)
+                    assert "权限不足" in await content("!git upd", **options)
                     for name in ("help", "instruction", "instructions"):
                         help_text = await content("/" + name + " text", **options)
                         assert "/info.uptime" in help_text and "/info.about" in help_text
@@ -171,6 +175,7 @@ async def main():
                     ("/reboot", "restart"),
                     ("/重启", "restart"),
                     ("/去死", "restart"),
+                    ("!reboot", "restart"),
                     ("/git commit", "status"),
                     ("/git check", "fetch"),
                     ("/git chk", "fetch"),
@@ -192,8 +197,16 @@ async def main():
                     "/git stash",
                     "/git plugin",
                     "/git submodule",
+                    "/git upd restart",
+                    "!git pull fetch",
+                    "/git status pull",
+                    "!update restore test codex/abc",
+                    "/update test codex/abc restore",
+                    "/restart reboot",
+                    "/重启now",
+                    "/gitstatus",
                 ):
-                    assert await send(command)
+                    assert "指令匹配失败" in await content(command), command
                 assert len(actions) == before
                 with patch.object(get_platform(bot), "send_target", side_effect=NotImplementedError):
                     assert "已取消请求" in await content("/restart")

@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from arclet.alconna import Args, Subcommand
+from arclet.alconna import Args, Arparma, ArparmaBehavior, Subcommand
 from nonebot.adapters import Bot, Event
 from nonebot.plugin import PluginMetadata
 
@@ -23,6 +23,17 @@ __plugin_meta__ = PluginMetadata(
     type="application",
 )
 
+
+class SingleSupervisorAction(ArparmaBehavior):
+    """Reject ambiguous requests before any update acknowledgement or IPC call."""
+
+    requires = ()
+
+    def operate(self, interface: Arparma):
+        if len(interface.subcommands) > 1:
+            interface.behave_fail("一次只能请求一个运维操作。")
+
+
 git = template_command(
     CommandSpec(
         "git.manage",
@@ -34,6 +45,7 @@ git = template_command(
         usage="/git [status|fetch|log|pull|restart|plog]",
         examples=("/git status", "/git pull", "/git plog"),
     ),
+    SingleSupervisorAction(),
     Subcommand("status", alias=("commit",)),
     Subcommand("fetch", alias=("check", "chk")),
     Subcommand("log"),
@@ -54,6 +66,7 @@ update = template_command(
         usage="/update [子指令] [分支名]",
         examples=("/update", "/update test codex/feature", "/update restore"),
     ),
+    SingleSupervisorAction(),
     Subcommand("test", Args["branch", str]),
     Subcommand("restore"),
     priority=5,
