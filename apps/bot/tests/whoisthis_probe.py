@@ -62,7 +62,15 @@ async def main():
             }
 
         async def request(
-            content, mentions=None, *, user="operator", private=False, role="member", extra=None, full=False
+            content,
+            mentions=None,
+            *,
+            user="operator",
+            private=False,
+            role="member",
+            extra=None,
+            full=False,
+            expect_reply=True,
         ):
             nonlocal counter
             counter += 1
@@ -103,6 +111,9 @@ async def main():
             assert event is not None
             before = len(sent)
             await bot.handle_event(event)
+            if not expect_reply:
+                assert len(sent) == before
+                return
             assert len(sent) == before + 1
             return sent[-1]["content"]
 
@@ -135,7 +146,10 @@ async def main():
                 full_mentions = [mention("bot_openid", "bot_openid", bot=True, is_you=True), mention()]
                 assert actor.id in await request("/whoisthis", full_mentions, full=True)
                 assert "权限不足" in await request("/whoisthis", full_mentions, user="member", full=True)
-                assert "平台未提供" in await request("/whoisthis", full=True)
+                # Full group messages must address this bot before a command can run.
+                await request("/whoisthis", full=True, expect_reply=False)
+                await request("/whoisthis", [mention()], full=True, expect_reply=False)
+                assert "平台未提供" in await request("/whoisthis", full_mentions[:1], full=True)
                 assert not await services.identities.is_superuser(actor)
                 assert (
                     await services.identities.lookup(
