@@ -28,6 +28,17 @@ class Image:
 
 
 @dataclass(frozen=True)
+class Voice:
+    """Encoded speech as a standalone message on voice-capable adapters."""
+
+    data: bytes
+
+    def __post_init__(self):
+        if not isinstance(self.data, bytes) or not self.data:
+            raise ValueError("Voice requires non-empty audio bytes")
+
+
+@dataclass(frozen=True)
 class MarkdownParam:
     key: str
     values: tuple[str, ...]
@@ -159,7 +170,7 @@ class SendTarget:
             raise ValueError("Send targets require adapter, kind, and destination ID")
 
 
-type Segment = Text | Image | Markdown | Keyboard
+type Segment = Text | Image | Voice | Markdown | Keyboard
 
 
 @dataclass(frozen=True, init=False)
@@ -169,9 +180,9 @@ class Message:
     def __init__(self, *parts: Segment | str):
         normalized = tuple(Text(part) if isinstance(part, str) else part for part in parts)
         if not normalized or any(
-            not isinstance(part, (Text, Image, Markdown, Keyboard)) for part in normalized
+            not isinstance(part, (Text, Image, Voice, Markdown, Keyboard)) for part in normalized
         ):
-            raise ValueError("Message requires text, image, Markdown, or keyboard parts")
+            raise ValueError("Message requires text, image, voice, Markdown, or keyboard parts")
         object.__setattr__(self, "parts", normalized)
 
 

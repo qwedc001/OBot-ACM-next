@@ -11,7 +11,7 @@ from web.app import install_web
 from ..contracts import SceneKind
 from ..runtime import Services
 from .api import build_internal_router
-from .command_context import observe_delivery
+from .command_context import filter_images, observe_delivery
 from .platforms import get_platform, load_platforms, registered_platforms, supports_bot
 
 
@@ -25,6 +25,7 @@ def install_lifecycle(services: Services) -> None:
                 platform.name, platform.build_message, platform.send_to, supported=platform.supported_segments
             )
         services.clients.reply.on_delivery = observe_delivery
+        services.clients.reply.image_filter = filter_images
         await services.start()
 
     driver.on_startup(startup)

@@ -16,7 +16,7 @@ from nonebot.adapters.qq.permission import GROUP_ADMIN, GROUP_OWNER, GUILD_ADMIN
 from nonebot.log import logger
 
 from ...contracts import ExternalIdentity, MentionedUser, SceneKind, SceneRef
-from ...messages import Image, Keyboard, Markdown, Message, SendTarget, Text
+from ...messages import Image, Keyboard, Markdown, Message, SendTarget, Text, Voice
 from .base import Incoming, Platform
 from .qq_messages import build_qq_reply, send_qq_to
 from .qq_transport import QQAdapter
@@ -24,7 +24,7 @@ from .qq_transport import QQAdapter
 
 class QQPlatform(Platform):
     adapter_type = QQAdapter
-    supported_segments = frozenset({Text, Image, Markdown, Keyboard})
+    supported_segments = frozenset({Text, Image, Markdown, Keyboard, Voice})
     private_identity_kinds = frozenset({"c2c_user"})
 
     def image_attachments(self, event: Event) -> tuple[str, ...]:
