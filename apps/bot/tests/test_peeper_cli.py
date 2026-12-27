@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import struct
 import threading
 from datetime import datetime, timedelta
@@ -88,7 +89,11 @@ async def test_official_today_cli_logs_in_fetches_and_renders(tmp_path, verdict)
         thread.join(timeout=2)
 
 
-async def test_official_query_user_cli_renders_user_card(tmp_path):
+@pytest.mark.parametrize(
+    "flag,query,duplicate",
+    [("--query_uid", "123", False), ("--query_name", "TestUser", False), ("--query_name", "TestUser", True)],
+)
+async def test_official_query_user_cli_renders_user_card(tmp_path, flag, query, duplicate):
     calls = []
 
     class Hydro(BaseHTTPRequestHandler):
@@ -112,7 +117,8 @@ async def test_official_query_user_cli_renders_user_card(tmp_path):
                 self.wfile.write(b'{"rdocs": [], "pdict": {}, "udict": {}}')
             else:
                 self.wfile.write(
-                    b'<html><body><div class="media__body profile-header__main"><h1>TestUser</h1>'
+                    b'<html><body><div class="media__left"><img src="/avatar.png"></div>'
+                    b'<div class="media__body profile-header__main"><h1>TestUser</h1>'
                     b"<p>UID: 123, \xe6\xb3\xa8\xe5\x86\x8c\xe4\xba\x8e 2020-01-01</p>"
                     b"<p>\xe8\xbf\x9b\xe5\xba\xa6\xef\xbc\x9a\xe8\xa7\xa3\xe5\x86\xb3\xe4\xba\x86 10 \xe9\x81\x93\xe9\xa2\x98\xe7\x9b\xae RP: 100 No. 1</p></div>"
                     b'<div class="section__body richmedia"><p>Hello Bio</p></div></body></html>'
@@ -131,20 +137,33 @@ async def test_official_query_user_cli_renders_user_card(tmp_path):
                 "exclude_before": "2000-01-01",
             }
         )
+        rankings = [
+            {
+                "user": {"name": "TestUser", "uid": uid, "register_at": 0},
+                "rank": "1",
+                "accepted": "10",
+                "unrated": False,
+            }
+            for uid in (["123", "456"] if duplicate else ["123"])
+        ]
         snapshots = [
             {
                 "day": (now.date() - timedelta(days=1)).isoformat(),
                 "captured_at": now.timestamp(),
-                "payload": {"submissions": [], "rankings": []},
+                "payload": {"submissions": [], "rankings": rankings},
             }
         ]
         prepare_workspace(SOURCE, tmp_path, config, snapshots)
         output = tmp_path / "card.png"
-        await run_cli(
-            tmp_path,
-            ["--id", "board", "--query_uid", "123", "--output", str(output)],
-            timezone="Asia/Shanghai",
-        )
+        command = ["--id", "board", f"{flag}={query}", "--output", str(output)]
+        if duplicate:
+            with pytest.raises(PeeperCLIError, match="cli_exit"):
+                await run_cli(tmp_path, command, timezone="Asia/Shanghai")
+            assert not output.exists()
+            assert not any(path.startswith("/user/") for path, _ in calls)
+            return
+        await run_cli(tmp_path, command, timezone="Asia/Shanghai")
+        assert {"/user/123", "/avatar.png", "/favicon-96x96.png"} <= {path for path, _ in calls}
         assert output.is_file()
         assert struct.unpack(">II", output.read_bytes()[16:24])[0] > 500
         # Refresh records using yesterday's seed; never trigger an admin export.
@@ -206,10 +225,21 @@ async def test_workspace_copies_new_upstream_assets_and_cleans_private_files(tmp
     (source / "main.py").write_text("pass")
     (source / "config.json").write_text("do not copy")
     (source / "info.log").write_text("do not copy")
+    (source / "board.png").write_bytes(b"old result")
+    data = source / "data"
+    (data / ".boards").mkdir(parents=True)
+    (data / ".boards" / "other.json").write_text("private")
+    (data / "board-2026-10-17.json").write_text("private")
+    (data / "logo.png").write_bytes(b"private")
+    (data / "tips.json").write_text("public")
     config = generator_config({"name": "test"})
     async with cli_workspace(source, config) as work:
         assert (work / "new-assets" / "font.txt").read_text() == "new resource"
         assert not (work / "info.log").exists()
+        assert not (work / "board.png").exists()
+        assert [p.name for p in (work / "data").iterdir()] == ["tips.json"]
+        if os.name != "nt":
+            assert work.stat().st_mode & 0o077 == 0
         assert json.loads((work / "config.json").read_text()) == [config]
         (work / "info.log").write_text("temporary upstream output")
     assert not work.exists()
@@ -266,3 +296,91 @@ async def test_tunnel_connects_to_validated_ip_and_transfers_bytes(monkeypatch):
     finally:
         server.close()
         await server.wait_closed()
+
+
+@pytest.mark.parametrize("cross_device", [False, True])
+async def test_only_immutable_fonts_can_share_storage(tmp_path, monkeypatch, cross_device):
+    source = tmp_path / "source"
+    fonts = source / "peeper/fonts/na1co-sans"
+    (fonts / "ttf").mkdir(parents=True)
+    (fonts / "webfonts").mkdir()
+    original = fonts / "ttf/test.ttf"
+    original.write_bytes(b"synthetic font")
+    (source / "main.py").write_text("pass")
+    if cross_device:
+
+        def failed_link(*args):
+            raise OSError("different volume")
+
+        monkeypatch.setattr(os, "link", failed_link)
+    async with cli_workspace(source, generator_config({"name": "fixture"})) as work:
+        assert not (work / "peeper/fonts/na1co-sans/webfonts").exists()
+        staged = work / original.relative_to(source)
+        assert staged.read_bytes() == original.read_bytes()
+        assert not (work / "main.py").samefile(source / "main.py")
+        if cross_device:
+            assert not staged.samefile(original)
+    assert original.read_bytes() == b"synthetic font"
+
+
+async def test_repeated_cancellation_waits_for_workspace_staging(monkeypatch):
+    from framework.integration import peeper_cli
+
+    started, release = threading.Event(), threading.Event()
+    paths = []
+
+    def stage(source, work, *args):
+        paths.append(work)
+        started.set()
+        assert release.wait(5)
+        (work / "private").write_text("synthetic")
+
+    async def request():
+        async with cli_workspace(None, {}):
+            pytest.fail("cancelled preparation must not yield a workspace")
+
+    monkeypatch.setattr(peeper_cli, "prepare_workspace", stage)
+    task = asyncio.create_task(request())
+    assert await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done() and paths[0].exists()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not paths[0].exists()
+
+
+async def test_cli_proxy_blocks_plain_http_images_in_requests_and_libcurl(tmp_path, monkeypatch):
+    hits = []
+
+    async def private_target(reader, writer):
+        hits.append(True)
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(private_target, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setenv("NO_PROXY", "*")
+    (tmp_path / "main.py").write_text(
+        f"""
+from pathlib import Path
+import pycurl
+import requests
+url = "http://127.0.0.1:{port}/avatar.png"
+assert requests.get(url, timeout=3).status_code == 403
+curl = pycurl.Curl()
+curl.setopt(pycurl.URL, url)
+curl.setopt(pycurl.TIMEOUT, 3)
+curl.perform()
+assert curl.getinfo(pycurl.RESPONSE_CODE) == 403
+curl.close()
+Path("last_traceback.log").write_text("ok")
+"""
+    )
+    async with server, pinned_https_proxy("oj.example.com", ["8.8.8.8"]) as proxy:
+        await run_cli(tmp_path, [], timezone="UTC", proxy=proxy)
+    assert hits == []
