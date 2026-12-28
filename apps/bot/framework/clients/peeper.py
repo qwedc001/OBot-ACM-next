@@ -9,9 +9,11 @@ from nonebot.log import logger
 from ..board import BoardError, hydro_host
 from ..integration.https_tunnel import pinned_https_proxy
 from ..integration.peeper_cli import PeeperCLIError, cli_environment, cli_workspace, run_cli, run_process
+from ..integration.processes import finish_io
 from ..paths import PROJECT_ROOT
 from .base import Client
 from .hydro import public_addresses
+from .jobs import QueueClosed, QueueFull
 
 SOURCE = PROJECT_ROOT / "third-party/peeper-board-generator"
 
@@ -38,16 +40,31 @@ class PeeperClient(Client):
 
     def __init__(self, jobs, artifacts):
         self.jobs, self.artifacts = jobs, artifacts
+        self._version = None
+        self._version_lock = asyncio.Lock()
 
     async def version(self):
-        try:
-            async with cli_workspace(SOURCE, generator_config({"name": "version"})) as work:
-                output = work / "version.txt"
-                await run_cli(work, ["--version", "--output", str(output)], timezone="UTC")
-                text = await asyncio.to_thread(output.read_text, encoding="utf-8")
-                return text.removeprefix("Peeper-Board-Generator ").strip()
-        except (OSError, PeeperCLIError, TimeoutError):
-            return "Unknown"
+        # The submodule is pinned for the lifetime of this client. Only a
+        # successful read is reusable, and the first one shares the render budget.
+        async with self._version_lock:
+            if self._version is None:
+                try:
+                    job = await self.jobs.submit("peeper:version", self._read_version, key="peeper:version")
+                    self._version = await job
+                except (OSError, PeeperCLIError, TimeoutError, UnicodeError, QueueClosed, QueueFull):
+                    return "Unknown"
+            return self._version
+
+    @staticmethod
+    async def _read_version():
+        async with cli_workspace(SOURCE, generator_config({"name": "version"})) as work:
+            output = work / "version.txt"
+            await run_cli(work, ["--version", "--output", str(output)], timezone="UTC")
+            text = (await finish_io(output.read_bytes)).decode("utf-8")
+            version = text.removeprefix("Peeper-Board-Generator ").strip()
+            if not version:
+                raise PeeperCLIError("missing_version")
+            return version
 
     async def render(self, actor, model):
         async def execute():
