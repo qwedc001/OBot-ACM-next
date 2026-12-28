@@ -10,7 +10,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..clients.codeforces import CodeforcesClient
-from ..contracts import RequestContext
+from ..contracts import RequestContext, SceneKind
 from ..models import CFBinding, CFDuel, CFUserPtt
 from .base import Service
 
@@ -117,23 +117,38 @@ class CFDuelService(Service):
                 return user_ptt.ptt, list(user_ptt.contest_history or [])
             return 0, []
 
+    @staticmethod
+    async def _still_bound(session: AsyncSession, user_id: str, handle: str) -> bool:
+        binding = await session.get(CFBinding, user_id)
+        return bool(binding and binding.status == "bound" and binding.handle == handle)
+
     async def get_active_duel_for_user(self, session: AsyncSession, user_id: str) -> CFDuel | None:
-        stmt = (
+        # Start the short SQLite write transaction before reading occupancy. Two
+        # simultaneous challenges or accepts must not both see an available player.
+        await session.execute(
+            update(CFDuel)
+            .where(
+                CFDuel.sender_id == user_id, CFDuel.status == "pending", CFDuel.expires_at <= time.time()
+            )
+            .values(status="expired")
+        )
+        return await session.scalar(
             select(CFDuel)
             .where(
                 or_(CFDuel.sender_id == user_id, CFDuel.receiver_id == user_id),
                 CFDuel.status.in_(["pending", "active"]),
             )
             .order_by(CFDuel.created_at.desc())
+            .limit(1)
         )
-        duels = (await session.scalars(stmt)).all()
-        now = time.time()
-        for duel in duels:
-            if duel.status == "pending" and duel.expires_at < now:
-                duel.status = "expired"
-                continue
-            return duel
-        return None
+
+    @staticmethod
+    def _busy_message(duel: CFDuel, scene: str) -> str:
+        if duel.scene != scene:
+            return "你在其他群或频道已有对战，请先回到原处处理。"
+        if duel.status == "pending":
+            return f"你已有等待接受的对战请求（对战码：{duel.pair_code}），请勿重复发起。"
+        return f"你当前正在对战中（对战码：{duel.pair_code}），无法加入新对战。"
 
     async def challenge(
         self,
@@ -145,7 +160,9 @@ class CFDuelService(Service):
         Initiate a 1v1 duel challenge.
         """
         user_id = context.actor.id
-        scene_key = context.scene.key if hasattr(context.scene, "key") else str(context.scene)
+        if context.scene.kind not in {SceneKind.GROUP, SceneKind.CHANNEL}:
+            return False, "请在同一个群或频道内发起和接受对战。"
+        scene_key = context.scene.key
 
         # 1. Check if user is bound
         handle = await self.get_bound_handle(user_id)
@@ -176,12 +193,16 @@ class CFDuelService(Service):
             # 2. Check if user already in an active or pending duel
             existing = await self.get_active_duel_for_user(session, user_id)
             if existing:
-                if existing.status == "pending":
-                    return False, f"你已有等待接受的对战请求（对战码：{existing.pair_code}），请勿重复发起。"
-                return False, f"你当前正在对战中（对战码：{existing.pair_code}），无法发起新对战。"
+                return False, self._busy_message(existing, scene_key)
+            if not await self._still_bound(session, user_id, handle):
+                return False, "绑定已变更，请重新发起对战。"
 
-            # 3. Generate unique pair code (6 hex chars uppercase)
-            pair_code = secrets.token_hex(3).upper()
+            for _ in range(8):
+                pair_code = secrets.token_hex(3).upper()
+                if not await session.scalar(select(CFDuel.id).where(CFDuel.pair_code == pair_code)):
+                    break
+            else:
+                return False, "暂时无法分配对战码，请稍后重试。"
 
             duel = CFDuel(
                 scene=scene_key,
@@ -209,16 +230,18 @@ class CFDuelService(Service):
         Accept an existing challenge, select problem and start the duel.
         """
         user_id = context.actor.id
-        scene_key = context.scene.key if hasattr(context.scene, "key") else str(context.scene)
+        if context.scene.kind not in {SceneKind.GROUP, SceneKind.CHANNEL}:
+            return False, "请在同一个群或频道内发起和接受对战。"
+        scene_key = context.scene.key
         pair_code = pair_code.strip().upper()
 
         handle = await self.get_bound_handle(user_id)
         if not handle:
             return False, "你当前未绑定 Codeforces 账号，请先使用 /cf bind [handle] 进行绑定。"
 
-        now = time.time()
-        # Step 1: Read and validate the duel in a short session without holding DB lock during API calls
+        # Step 1: Validate in a short transaction before making API calls.
         async with self.session_factory() as session, session.begin():
+            existing = await self.get_active_duel_for_user(session, user_id)
             stmt = select(CFDuel).where(CFDuel.pair_code == pair_code)
             duel = (await session.scalars(stmt)).first()
             if not duel:
@@ -230,22 +253,22 @@ class CFDuelService(Service):
             if duel.sender_id == user_id:
                 return False, "你不能接受自己发起的对战。"
 
-            if duel.status != "pending" or duel.expires_at < now:
+            if duel.status != "pending" or duel.expires_at <= time.time():
                 if duel.status == "pending":
                     duel.status = "expired"
                 return False, "该对战请求已失效或已被接受。"
 
-            # Check user's own status
-            existing = await self.get_active_duel_for_user(session, user_id)
             if existing:
-                return False, f"你当前已有进行中或等待中的对战（对战码：{existing.pair_code}），无法接受新对战。"
-
-            # Check sender binding
-            sender_binding = await session.get(CFBinding, duel.sender_id)
-            if not sender_binding or sender_binding.status != "bound":
+                return False, self._busy_message(existing, scene_key)
+            if not await self._still_bound(session, user_id, handle):
+                return False, "绑定已变更，请重新接受对战。"
+            if not await self._still_bound(session, duel.sender_id, duel.sender_handle):
                 duel.status = "canceled"
-                return False, "发起者账号状态异常，无法开始对战。"
+                return False, "发起者绑定已变更，请重新发起对战。"
+            if duel.sender_handle.lower() == handle.lower():
+                return False, "双方必须绑定不同的账号。"
 
+            sender_id = duel.sender_id
             duel_id = duel.id
             duel_tag = duel.tag
             duel_rating_range = duel.rating_range
@@ -301,19 +324,27 @@ class CFDuelService(Service):
         chosen = random.choice(candidates)
 
         # Step 3: Claim duel in a new transaction with unexpired and pending check
-        claim_now = time.time()
         async with self.session_factory() as session, session.begin():
-            # Recheck receiver's active/pending duel inside claim transaction
             existing = await self.get_active_duel_for_user(session, user_id)
             if existing:
-                return False, f"你当前已有进行中或等待中的对战（对战码：{existing.pair_code}），无法接受新对战。"
+                return False, self._busy_message(existing, scene_key)
+            if not await self._still_bound(session, sender_id, sender_handle):
+                await session.execute(
+                    update(CFDuel)
+                    .where(CFDuel.id == duel_id, CFDuel.status == "pending")
+                    .values(status="canceled")
+                )
+                return False, "发起者绑定已变更，请重新发起对战。"
+            if not await self._still_bound(session, user_id, receiver_handle):
+                return False, "绑定已变更，请重新接受对战。"
 
+            claim_now = time.time()
             claim_stmt = (
                 update(CFDuel)
                 .where(
                     CFDuel.id == duel_id,
                     CFDuel.status == "pending",
-                    CFDuel.expires_at >= claim_now,
+                    CFDuel.expires_at > claim_now,
                 )
                 .values(
                     receiver_id=user_id,
@@ -325,6 +356,11 @@ class CFDuelService(Service):
             )
             claimed = await session.execute(claim_stmt)
             if claimed.rowcount != 1:
+                await session.execute(
+                    update(CFDuel)
+                    .where(CFDuel.id == duel_id, CFDuel.status == "pending", CFDuel.expires_at <= claim_now)
+                    .values(status="expired")
+                )
                 return False, "该对战请求状态已变更、已超时或已被其他人接受。"
 
         contest_id = chosen.get("contestId")
