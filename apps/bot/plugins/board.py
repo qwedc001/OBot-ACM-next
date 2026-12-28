@@ -11,7 +11,6 @@ from nonebot.plugin import PluginMetadata
 from framework.board import BoardError
 from framework.catalog import CommandDirectory, CommandSpec, catalog
 from framework.clients.jobs import QueueClosed, QueueFull
-from framework.contracts import SceneKind
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
 from framework.integration.peeper_cli import PeeperCLIError
@@ -199,10 +198,8 @@ async def send_board(bot, context, services, reply, mode, name=None, *, day=None
     if not reply.supports(bot.adapter.get_name(), Image):
         raise BoardError("当前平台不支持图片榜单。")
     await reply.send("正在获取榜单并生成图片，请稍候。")
-    artifact = await services.boards.image(context, mode, name, day=day, verdict=verdict)
-    await reply.finish(
-        Message(Text("训练榜单"), Image(await services.clients.artifacts.read(context.actor, artifact.id)))
-    )
+    data = await services.boards.image_bytes(context, mode, name, day=day, verdict=verdict)
+    await reply.finish(Message(Text("训练榜单"), Image(data)))
 
 
 @board.assign("today")
@@ -243,7 +240,7 @@ async def handle_board_verdict(
 
 
 async def send_user(bot, context, services, reply, kind, value, name):
-    if reply.supports(bot.adapter.get_name(), Image):
+    if services.boards.private(context) and reply.supports(bot.adapter.get_name(), Image):
         try:
             await reply.send("正在获取用户资料并生成名片，请稍候。")
             artifact = await services.boards.user_image(context, kind, value, name)
