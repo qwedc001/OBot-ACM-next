@@ -1,4 +1,8 @@
+import asyncio
+import threading
 import time
+from contextlib import contextmanager
+from uuid import UUID
 
 import pytest
 
@@ -44,3 +48,55 @@ async def test_invalid_images_and_paths_rejected(database, tmp_path):
         await artifacts.create(USER, b"too big", "image/png")
     with pytest.raises(ArtifactUnavailable):
         artifacts._path("../escape")
+
+
+async def test_cancel_waits_for_writer_and_removes_unregistered_file(database, tmp_path, monkeypatch):
+    artifacts = ArtifactClient(tmp_path / "images", database)
+    loop = asyncio.get_running_loop()
+    writing = asyncio.Event()
+    release = threading.Event()
+
+    @contextmanager
+    def blocked(path, mode):
+        with open(path, mode) as handle:
+            loop.call_soon_threadsafe(writing.set)
+            assert release.wait(5)
+            yield handle
+
+    monkeypatch.setattr("framework.clients.artifacts.open", blocked, raising=False)
+    task = asyncio.create_task(artifacts.create(USER, b"image", "image/png"))
+    try:
+        await asyncio.wait_for(writing.wait(), 3)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not list(artifacts.root.iterdir())
+    assert await artifacts.cleanup(time.time() + 86400) == 0
+
+
+async def test_failed_write_removes_only_its_own_file(database, tmp_path, monkeypatch):
+    artifacts = ArtifactClient(tmp_path / "images", database)
+    key = UUID(int=7)
+    monkeypatch.setattr("framework.clients.artifacts.uuid4", lambda: key)
+
+    @contextmanager
+    def failed(path, mode):
+        with open(path, mode) as handle:
+            yield handle
+            raise OSError("disk full")
+
+    monkeypatch.setattr("framework.clients.artifacts.open", failed, raising=False)
+    with pytest.raises(OSError, match="disk full"):
+        await artifacts.create(USER, b"image", "image/png")
+    assert not list(artifacts.root.iterdir())
+
+    original = artifacts.root / key.hex
+    original.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        await artifacts.create(USER, b"image", "image/png")
+    assert original.read_bytes() == b"existing"
