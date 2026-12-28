@@ -1,4 +1,5 @@
 import asyncio
+import socket
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
@@ -97,3 +98,72 @@ async def test_proxy_reaps_pending_connect_even_if_cancelled_twice(monkeypatch):
         release.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("shutdown", [False, True])
+async def test_proxy_flushes_slow_readers_but_bounds_shutdown(monkeypatch, shutdown):
+    payload = bytes(range(256)) * 4096
+    original_connect = asyncio.open_connection
+    original_server = asyncio.start_server
+    draining = asyncio.Event()
+    buffered = []
+
+    async def respond(reader, writer):
+        writer.write(payload)
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    remote = await original_server(respond, "127.0.0.1", 0)
+
+    async def connect(host, port):
+        assert port == 443
+        return await original_connect("127.0.0.1", remote.sockets[0].getsockname()[1])
+
+    async def listen(callback, *args, **kwargs):
+        def accept(reader, writer):
+            # Keep bytes in the real TCP transport between upstream EOF and client reads.
+            writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+            writer.transport.set_write_buffer_limits(high=2 * len(payload))
+            close = writer.close
+
+            def observe_close():
+                buffered.append(writer.transport.get_write_buffer_size())
+                close()
+                draining.set()
+
+            writer.close = observe_close
+            return callback(reader, writer)
+
+        return await original_server(accept, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "open_connection", connect)
+    monkeypatch.setattr(asyncio, "start_server", listen)
+    client = guard = None
+    try:
+        async with pinned_https_proxy("oj.example.com", ["8.8.8.8"]) as proxy:
+            url = urlsplit(proxy["HTTPS_PROXY"])
+            reader, client = await original_connect(url.hostname, url.port, limit=1024)
+            client.write(b"CONNECT oj.example.com:443 HTTP/1.1\r\n\r\n")
+            await client.drain()
+            assert b"200" in await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 3)
+            await asyncio.wait_for(draining.wait(), 3)
+            assert buffered[0] > 0
+            if not shutdown:
+                await asyncio.sleep(1.2)
+                result = await asyncio.wait_for(reader.read(), 5)
+                assert len(result) == len(payload)
+                assert result == payload
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            # Release the socket even if a regression leaves shutdown unbounded.
+            guard = loop.call_later(3, client.close)
+        assert loop.time() - started < 2.5
+    finally:
+        if guard:
+            guard.cancel()
+        if client:
+            client.close()
+            await client.wait_closed()
+        remote.close()
+        await remote.wait_closed()

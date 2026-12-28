@@ -20,10 +20,25 @@ async def pinned_https_proxy(host: str, addresses: list[str]):
     remaining = 64 * 1024 * 1024
     authority = f"[{host}]:443" if ":" in host else f"{host}:443"
 
-    closing = False
+    shutdown_deadline = None
+    flushing = set()
+
+    async def flush(stream):
+        # A normal EOF can leave response bytes buffered for a slow reader.
+        # Shutdown also bounds flushes which were already in progress.
+        timer = asyncio.timeout_at(shutdown_deadline)
+        try:
+            async with timer:
+                flushing.add(timer)
+                with suppress(OSError):
+                    await stream.wait_closed()
+        except TimeoutError:
+            stream.transport.abort()
+        finally:
+            flushing.discard(timer)
 
     def accept(reader, writer):
-        if closing:
+        if shutdown_deadline is not None:
             writer.close()
             return
         task = asyncio.create_task(connect(reader, writer))
@@ -64,6 +79,7 @@ async def pinned_https_proxy(host: str, addresses: list[str]):
         except (OSError, ValueError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             pass  # CLI receives a closed connection, never host/IP diagnostics.
         finally:
+
             async def cleanup():
                 for pump_task in pumps:
                     pump_task.cancel()
@@ -71,13 +87,7 @@ async def pinned_https_proxy(host: str, addresses: list[str]):
                 for stream in streams:
                     stream.close()
                 await asyncio.gather(*pumps, return_exceptions=True)
-                for stream in streams:
-                    with suppress(OSError):
-                        try:
-                            async with asyncio.timeout(1):
-                                await stream.wait_closed()
-                        except TimeoutError:
-                            stream.transport.abort()
+                await asyncio.gather(*(flush(stream) for stream in streams))
 
             await settle(asyncio.create_task(cleanup()))
 
@@ -90,8 +100,10 @@ async def pinned_https_proxy(host: str, addresses: list[str]):
             "NO_PROXY": "",
         }
     finally:
-        closing = True
+        shutdown_deadline = asyncio.get_running_loop().time() + 1
         server.close()
+        for timer in flushing:
+            timer.reschedule(shutdown_deadline)
 
         async def shutdown():
             # On Python 3.12 wait_closed can itself wait for client transports.
