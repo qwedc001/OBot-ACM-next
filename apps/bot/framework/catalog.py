@@ -8,6 +8,16 @@ from enum import StrEnum
 from .contracts import Role, SceneKind
 
 
+def _format_references(text: str, names: dict[str, str], prefix: str) -> str:
+    """Format only registered tokens in declarations, preserving URLs and literal paths."""
+
+    def format_token(match: re.Match[str]) -> str:
+        target = names.get(match[1].casefold())
+        return prefix + target if target else match[0]
+
+    return re.sub(r"(?<![^\s；：（])/([^\s；（）]+)", format_token, text)
+
+
 class MatchMode(StrEnum):
     COMMAND = "command"
     PREFIX = "prefix"
@@ -112,15 +122,7 @@ class CommandSpec:
         if self.mode != MatchMode.COMMAND:
             return self._format_invocation(self.usage, name, separator)
 
-        # Usage can contain several inline alternatives. Restrict rewriting
-        # to known command tokens, preserving URLs, argument text and paths.
-        names = self._declarations(name, separator)
-
-        def format_token(match: re.Match[str]) -> str:
-            target = names.get(match[1].casefold())
-            return prefix + target if target else match[0]
-
-        return re.sub(r"(?<![^\s；：（])/([^\s；（）]+)", format_token, self.usage)
+        return _format_references(self.usage, self._declarations(name, separator), prefix)
 
     def help_item(self, separator: str, prefix: str) -> dict:
         item = self.to_dict(separator)
@@ -323,7 +325,7 @@ class CommandCatalog:
         grouped: dict[tuple[str, ...], list[dict]] = {}
         for spec in selected:
             parent = tuple(part.casefold() for part in spec.path[:-1])
-            grouped.setdefault(parent, []).append(spec.help_item(self.separator, self.prefix))
+            grouped.setdefault(parent, []).append(self._help_item(spec))
         descriptions = {tuple(item["path"]): item["summary"] for item in directories}
         return {
             "title": "Lowlight 帮助手册"
@@ -368,8 +370,20 @@ class CommandCatalog:
             sections.extend(cls.command_description(spec) for spec in group["commands"])
         return "\n\n".join(sections)
 
+    def _help_item(self, spec: CommandSpec) -> dict:
+        item = spec.help_item(self.separator, self.prefix)
+        if self.prefix != "/" and "/" in spec.summary:
+            links = {
+                name.casefold(): name
+                for other in self.commands
+                if other.mode != MatchMode.KEYWORD
+                for name in other.invocation_names(self.separator)
+            }
+            item["summary"] = _format_references(spec.summary, links, self.prefix)
+        return item
+
     def command_help(self, spec: CommandSpec) -> str:
-        return self.command_description(spec.help_item(self.separator, self.prefix))
+        return self.command_description(self._help_item(spec))
 
     @staticmethod
     def command_description(spec: dict) -> str:

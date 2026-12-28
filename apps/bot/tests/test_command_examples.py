@@ -64,7 +64,7 @@ async def test_help_model_text_examples_and_shortcuts_share_a_configured_prefix(
         "cp.board",
         "cp",
         "board",
-        "榜单",
+        "榜单，参见 /board user 和 https://example.org/board 或 /tmp",
         aliases=("board", "user"),
         example_alias="board",
         alias_arguments=(("user", ("user",)),),
@@ -78,6 +78,8 @@ async def test_help_model_text_examples_and_shortcuts_share_a_configured_prefix(
     assert command["examples"] == ['!board user name "Mi XeD" demo', "!board list"]
     assert command["prefix"] == "!" and "user → !board user" in command["aliases"]
     assert command["name"] == "cp::board"
+    assert command["summary"] == "榜单，参见 !board user 和 https://example.org/board 或 /tmp"
+    assert command["summary"] in catalog.command_help(spec)
     assert "用法：!board user" in catalog.help_model_text(model)
     assert "!help text" in catalog.help_model_text(model)
     assert spec.to_dict("::")["aliases"] == ["board", "user"]
