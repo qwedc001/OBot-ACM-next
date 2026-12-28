@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import nonebot
@@ -63,6 +64,7 @@ async def check_fun(services, request, separator, root):
         assert "无法发送" in await request(f"!fun{separator}qr {original}", "member")
         assert render.await_args.args[2] == {"text": original}
 
+    await check_card_delivery(services, request)
     services.fun.answers = root / "fixture.json"
     assert "<empty>" in await request("/答案之书", "private")
     assert "资源缺失" in await request("/dazs 刷题吗", "member")
@@ -118,6 +120,43 @@ async def check_fun(services, request, separator, root):
             result = await request("/" + invalid, "private")
             assert "指令匹配失败" in result, (invalid, result)
         assert cf.await_count == atc.await_count == 4
+
+
+async def check_card_delivery(services, request):
+    from framework.clients.reply import DeliveryFailed
+    from framework.messages import Image, Message
+    from framework.services.cards import CardReply
+    from patches.qq_upload import install_upload
+    from plugins.fun import send_cards
+
+    install_upload()
+    renderer = services.clients.renderer
+    with (
+        patch.object(renderer, "render_pages", AsyncMock(return_value=[SimpleNamespace(id="page")])) as draw,
+        patch.object(renderer.artifacts, "read", AsyncMock(return_value=b"image")),
+        patch.object(nonebot.get_adapter("QQ"), "_call_api", AsyncMock(side_effect=TimeoutError)) as upload,
+    ):
+        for role in ("member", "private"):
+            assert "#FF0000" in await request("/color jp", role)
+            assert "面条" in await request("/cook 番茄 2", role)
+            text = await request("/qr confidential", role)
+            assert "无法发送" in text and "confidential" not in text
+        assert draw.await_count == upload.await_count == 6
+        assert all(call.args[1].endswith("_files") for call in upload.await_args_list)
+
+    # Neither an uncertain first POST nor a later failed page may replay the entire recipe.
+    pages = (Message(Image(b"first")), Message(Image(b"second")))
+    for steps in ([DeliveryFailed()], [None, DeliveryFailed(definitely_unsent=True)]):
+        reply = AsyncMock()
+        reply.send.side_effect = steps
+        try:
+            await send_cards(reply, CardReply("private", pages))
+        except DeliveryFailed:
+            pass
+        else:
+            raise AssertionError("lost delivery failure")
+        assert reply.send.await_count == len(steps)
+        reply.finish.assert_not_called()
 
 
 async def main():

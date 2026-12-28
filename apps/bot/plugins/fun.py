@@ -7,10 +7,12 @@ from nonebot.adapters import Bot, Event
 from nonebot.plugin import PluginMetadata
 
 from framework.catalog import CommandDirectory, CommandSpec, catalog
+from framework.clients.reply import DeliveryFailed, UnsupportedContent
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
 from framework.messages import Image
 from framework.responses import text_chunks
+from framework.services.cards import CardReply
 
 __plugin_meta__ = PluginMetadata(
     name="趣味工具",
@@ -222,9 +224,21 @@ cook = tool(
 )
 
 
-async def send_cards(reply, messages):
-    for message in messages:
-        await reply.send(message)
+async def send_cards(reply, result: CardReply):
+    if result.pages:
+        try:
+            await reply.send(result.pages[0])
+        except DeliveryFailed as error:
+            if not error.definitely_unsent:
+                raise
+        except UnsupportedContent:
+            pass
+        else:
+            for page in result.pages[1:]:
+                await reply.send(page)
+            await reply.finish()
+    for chunk in text_chunks(result.text):
+        await reply.send(chunk)
     await reply.finish()
 
 

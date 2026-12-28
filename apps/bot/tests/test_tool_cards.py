@@ -14,6 +14,7 @@ from framework.clients.jobs import JobQueue, QueueFull
 from framework.clients.renderer import RenderClient
 from framework.messages import Message
 from framework.recipes import find_recipe
+from framework.responses import text_chunks
 from framework.services.cards import CardService
 from framework.views.tools import ColorBackend, QrBackend, RecipeBackend
 
@@ -37,31 +38,31 @@ def cards(tmp_path):
 
 
 async def test_color_sources_and_value_formats(cards):
-    assert "不可用" in (await cards.color(USER))[0]
-    assert "请选择" in (await cards.color(USER, "../jp"))[0]
+    assert "不可用" in (await cards.color(USER)).text
+    assert "请选择" in (await cards.color(USER, "../jp")).text
     color = cards.colors / "chinese_traditional.json"
     for broken in ("{", "[]", "{}", " " * 262145, '[{"name":"x","id":"x","color":"red;"}]'):
         save(color, broken)
-        assert "不可用" in (await cards.color(USER))[0]
+        assert "不可用" in (await cards.color(USER)).text
     item = json.dumps([dict(name="靛", id="dian", color="#0000ff")])
     save(color, item)
     save(cards.colors / "nippon_traditional.json", item)
     for option in ("", "ZH", "chinese_traditional", "中国色", "日本", "nippon-traditional", "JP"):
-        (caption,) = await cards.color(USER, option, images=False)
+        caption = (await cards.color(USER, option, images=False)).text
         assert ("日本传统色" if option in ("日本", "nippon-traditional", "JP") else "中国传统色") in caption
         assert "靛 dian" in caption and "#0000FF" in caption
         assert "0, 0, 255" in caption and "240°, 100%, 100%" in caption
     cards.renderer.render_pages.assert_not_awaited()
-    assert "#0000FF" in (await cards.color(USER))[0]
+    assert "#0000FF" in (await cards.color(USER)).text
 
 
 async def test_qr_limits_and_no_echo_on_failure(cards):
-    assert "请输入" in (await cards.qr(USER, "  \n"))[0]
-    assert "1024" in (await cards.qr(USER, "甲" * 342))[0]
-    assert "无法发送" in (await cards.qr(USER, "private", images=False))[0]
+    assert "请输入" in (await cards.qr(USER, "  \n")).text
+    assert "1024" in (await cards.qr(USER, "甲" * 342)).text
+    assert "无法发送" in (await cards.qr(USER, "private", images=False)).text
     cards.renderer.render_pages.assert_not_awaited()
     value = "甲" * 341 + "<"
-    (reply,) = await cards.qr(USER, value)
+    reply = (await cards.qr(USER, value)).text
     assert "无法发送" in reply and value not in reply
     cards.renderer.render_pages.assert_awaited_once_with(USER, "qr", {"text": value})
 
@@ -92,7 +93,7 @@ def test_color_code_and_swatch():
 
 async def test_cook_exact_multiple_and_untrusted_paths(cards, tmp_path):
     dishes = cards.dishes
-    assert "为空" in (await cards.cook(USER))[0]
+    assert "为空" in (await cards.cook(USER)).text
     save(
         dishes / "热菜/豆腐.md",
         "# 豆腐\n## 用料\n- 豆腐\n<!-- note -->\n![图](https://example.org)\n[详情](../private)",
@@ -101,19 +102,29 @@ async def test_cook_exact_multiple_and_untrusted_paths(cards, tmp_path):
     save(dishes / "热菜/干豆腐.md", "# 干豆腐\n备用干豆腐")
     save(tmp_path / "secret.md", "private")
     (dishes / "hidden.md").symlink_to(tmp_path / "secret.md")
-    assert "找不到" in (await cards.cook(USER, "../secret"))[0]
-    assert "找不到" in (await cards.cook(USER, "hidden"))[0]
-    assert "找到 2" in (await cards.cook(USER, "豆腐"))[0]
-    assert "找到 3" in (await cards.cook(USER, "豆"))[0]
-    assert "超出" in (await cards.cook(USER, "豆腐 0"))[0]
-    assert "超出" in (await cards.cook(USER, "豆腐 3"))[0]
-    assert "小吃" in (await cards.cook(USER, "豆腐 1"))[0]
-    (reply,) = await cards.cook(USER, "豆腐 2", images=False)
+    assert "找不到" in (await cards.cook(USER, "../secret")).text
+    assert "找不到" in (await cards.cook(USER, "hidden")).text
+    assert "找到 2" in (await cards.cook(USER, "豆腐")).text
+    assert "找到 3" in (await cards.cook(USER, "豆")).text
+    assert "超出" in (await cards.cook(USER, "豆腐 0")).text
+    assert "超出" in (await cards.cook(USER, "豆腐 3")).text
+    assert "小吃" in (await cards.cook(USER, "豆腐 1")).text
+    reply = (await cards.cook(USER, "豆腐 2", images=False)).text
     assert "用料" in reply and "详情" in reply
     assert "note" not in reply and "https" not in reply and "private" not in reply
-    assert "备用" in (await cards.cook(USER, "干豆腐"))[0]
+    assert "备用" in (await cards.cook(USER, "干豆腐")).text
     save(dishes / "太长.md", "x" * 32769)
-    assert "超出" in (await cards.cook(USER, "太长"))[0]
+    assert "超出" in (await cards.cook(USER, "太长")).text
+
+
+async def test_recipe_name_that_ends_in_a_number_precedes_choice(cards):
+    save(cards.dishes / "汤.md", "# 汤\n- 清水")
+    save(cards.dishes / "汤 2.md", "# 汤 2\n- 番茄")
+    assert "番茄" in (await cards.cook(USER, "汤 2")).text
+    assert "清水" in (await cards.cook(USER, "汤 1")).text
+    save(cards.dishes / "汤类" / "汤 2.md", "# 汤 2\n- 洋葱")
+    assert "找到 2" in (await cards.cook(USER, "汤 2")).text
+    assert "洋葱" in (await cards.cook(USER, "汤 2 2")).text
 
 
 async def test_long_recipe_output_and_text_fallback(cards):
@@ -123,7 +134,7 @@ async def test_long_recipe_output_and_text_fallback(cards):
     images = list(RecipeBackend().render_pages({"name": recipe.name, "lines": recipe.lines}))
     assert 1 < len(images) <= 6
     assert all(image.width == 1172 and image.height <= 8192 for image in images)
-    fallback = await cards.cook(USER)
+    fallback = text_chunks((await cards.cook(USER)).text)
     assert all(len(part) <= 1500 for part in fallback)
     assert "".join(fallback) == "\n".join(("菜谱 · 示例", "## 操作", *lines))
 
@@ -135,7 +146,9 @@ async def test_concurrent_actor_qr_artifacts_use_the_isolated_worker(tmp_path, d
     await jobs.start()
     try:
         outputs = await asyncio.gather(cards.qr(USER, "甲一"), cards.qr(ROOT, "乙二"))
-        for (message,), text in zip(outputs, ("甲一", "乙二"), strict=True):
+        for result, text in zip(outputs, ("甲一", "乙二"), strict=True):
+            (message,) = result.pages
+            assert text not in result.text
             assert isinstance(message, Message)
             assert message.parts[0].content == "二维码"
             assert not message.parts[1].allow_transform

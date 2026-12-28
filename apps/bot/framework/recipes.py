@@ -56,7 +56,11 @@ def find_recipe(root: Path, query: str) -> Recipe | str:
         file = random.choice(files)
     else:
         name, _, index = query.rpartition(" ")
-        if not name or not re.fullmatch(r"[0-9]+", index):
+        if (
+            not name
+            or not re.fullmatch(r"[0-9]+", index)
+            or any(p.stem.casefold() == query.casefold() for p in files)
+        ):
             name, index = query, ""
         key = name.strip().casefold()
         matches = [p for p in files if p.stem.casefold() == key] or [

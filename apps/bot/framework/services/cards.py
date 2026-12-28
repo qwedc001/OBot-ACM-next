@@ -5,13 +5,13 @@ import json
 import random
 import re
 from colorsys import rgb_to_hsv
+from dataclasses import dataclass
 
 from ..clients.artifacts import ArtifactUnavailable
 from ..clients.jobs import QueueClosed, QueueFull
 from ..messages import Image, Message, Text
 from ..paths import PROJECT_ROOT
 from ..recipes import find_recipe
-from ..responses import text_chunks
 from ..views.tools import ColorBackend, QrBackend, RecipeBackend
 from .base import Service
 
@@ -61,6 +61,14 @@ def _color(file, label):
     }
 
 
+@dataclass(frozen=True)
+class CardReply:
+    """One selection, with a text representation even when images are available."""
+
+    text: str
+    pages: tuple[Message, ...] = ()
+
+
 class CardService(Service):
     dependencies = ("clients.renderer",)
 
@@ -75,7 +83,7 @@ class CardService(Service):
         renderer.register("qr", QrBackend())
         renderer.register("recipe", RecipeBackend())
 
-    async def _reply(self, actor, kind, model, caption, fallback, images):
+    async def _reply(self, actor, kind, model, caption, fallback, images) -> CardReply:
         if images:
             try:
                 pages = await self.renderer.render_pages(actor, kind, model)
@@ -86,42 +94,42 @@ class CardService(Service):
                     replies.append(
                         Message(Text(caption + count), Image(data, allow_transform=kind == "recipe"))
                     )
-                return tuple(replies)
+                return CardReply(fallback, tuple(replies))
             except (ImportError, OSError, ValueError, QueueClosed, QueueFull, ArtifactUnavailable):
                 pass
-        return text_chunks(fallback)
+        return CardReply(fallback)
 
-    async def color(self, actor, scheme="", *, images=True):
+    async def color(self, actor, scheme="", *, images=True) -> CardReply:
         key = scheme.strip().casefold().replace("_", "-")
         selected = SCHEMES.get(key or "zh")
         if selected is None:
-            return ("请选择中国传统色（zh）或日本传统色（jp）。",)
+            return CardReply("请选择中国传统色（zh）或日本传统色（jp）。")
         filename, label = selected
         try:
             card = await asyncio.to_thread(_color, self.colors / (filename + ".json"), label)
         except (OSError, ValueError, RecursionError):
-            return ("传统色数据不可用，请联系管理员检查颜色子模块。",)
+            return CardReply("传统色数据不可用，请联系管理员检查颜色子模块。")
         caption = (
             f"{label} · {card['name']} {card['id']}\nHEX {card['hex']}\nRGB {card['rgb']}\nHSV {card['hsv']}"
         )
         return await self._reply(actor, "color", card, caption, caption, images)
 
-    async def qr(self, actor, text, *, images=True):
+    async def qr(self, actor, text, *, images=True) -> CardReply:
         if not text.strip():
-            return ("请输入要转化为二维码的内容。",)
+            return CardReply("请输入要转化为二维码的内容。")
         if len(text.encode("utf-8")) > MAX_QR_BYTES:
-            return (f"二维码内容最多 {MAX_QR_BYTES} 个 UTF-8 字节。",)
+            return CardReply(f"二维码内容最多 {MAX_QR_BYTES} 个 UTF-8 字节。")
         return await self._reply(
             actor, "qr", {"text": text}, "二维码", "当前无法发送二维码图片，请稍后重试。", images
         )
 
-    async def cook(self, actor, query="", *, images=True):
+    async def cook(self, actor, query="", *, images=True) -> CardReply:
         try:
             dish = await asyncio.to_thread(find_recipe, self.dishes, query)
         except (OSError, ValueError, RuntimeError):
-            return ("菜谱文件不可用或超出限制，请联系管理员检查菜谱库。",)
+            return CardReply("菜谱文件不可用或超出限制，请联系管理员检查菜谱库。")
         if isinstance(dish, str):
-            return (dish,)
+            return CardReply(dish)
         title = f"菜谱 · {dish.name}"
         return await self._reply(
             actor,
