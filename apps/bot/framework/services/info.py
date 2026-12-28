@@ -6,6 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .. import __version__
+from ..clients.artifacts import ArtifactUnavailable
 from ..clients.http import UpstreamError
 from ..clients.jobs import QueueClosed, QueueFull
 from ..clients.uptime import ExpiredStatus
@@ -41,7 +42,7 @@ class InfoService(Service):
                 label = f"{title} · {index}/{len(artifacts)}" if len(artifacts) > 1 else title
                 messages.append(Message(Text(label), Image(data)))
             return tuple(messages)
-        except (ImportError, OSError, ValueError, TimeoutError, QueueClosed, QueueFull):
+        except (ImportError, OSError, ValueError, TimeoutError, QueueClosed, QueueFull, ArtifactUnavailable):
             return text_chunks(text + "\n图片暂不可用，已返回文字内容。")
 
     async def about(self, context, *, image_available=True):

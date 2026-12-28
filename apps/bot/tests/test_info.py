@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from framework import __version__
 from framework.catalog import CommandCatalog, CommandDirectory, CommandSpec
+from framework.clients.artifacts import ArtifactUnavailable
 from framework.clients.http import HttpClient, UpstreamError
 from framework.clients.uptime import FRESH_SECONDS, Monitor, StatusPage, UptimeClient
 from framework.config import Settings
@@ -208,3 +209,20 @@ async def test_public_status_paginates_complete_monitor_rows(renderer):
         with Image.open(io.BytesIO(picture.source)) as image:
             image.verify()
             assert image.width == 1172 and image.height <= 8192
+
+
+async def test_expired_artifact_discards_partial_pages_before_safe_fallback():
+    renderer = Mock()
+    renderer.render_pages = AsyncMock(return_value=[Mock(id="first"), Mock(id="second")])
+    renderer.artifacts.read = AsyncMock(side_effect=[b"rendered", ArtifactUnavailable("private")] * 3)
+    uptime = Mock()
+    uptime.current = AsyncMock(return_value=monitor_page())
+    uptime.fresh.side_effect = (True, True, True, False)
+    service = InfoService(catalogue(), renderer, uptime)
+    ctx = context(ROOT, Role.SUPERUSER, "room")
+    about = "".join(await service.about(ctx))
+    assert __version__ in about and "图片暂不可用" in about and "private" not in about
+    status = "".join(await service.external_status(ctx))
+    assert "图片暂不可用" in status and "比赛查询" in status
+    assert await service.external_status(ctx) == (EXPIRED,)
+    assert uptime.current.await_count == 2
