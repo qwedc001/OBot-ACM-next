@@ -60,6 +60,10 @@ class Platform(ABC):
         """Native image attachments on trusted platform CDNs, never URLs from message text."""
         return ()
 
+    def reply_image_attachments(self, event: Event) -> tuple[str, ...]:
+        """Optional, verified same-scene quotation. Never mix into current uploads."""
+        return ()
+
     def private_target(self, bot: Bot, identity: ExternalIdentity) -> SendTarget:
         """Route a previously verified private identity, without inventing an ID."""
         raise NotImplementedError("Platform has no private message route")

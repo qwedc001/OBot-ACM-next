@@ -10,7 +10,7 @@ from nonebot.adapters.qq.event import (
     GroupMessageCreateEvent,
     GuildMessageEvent,
 )
-from nonebot.adapters.qq.models import GroupMentionUser
+from nonebot.adapters.qq.models import GroupMentionUser, MessageAttachment
 from nonebot.adapters.qq.permission import GROUP_ADMIN, GROUP_OWNER, GUILD_ADMIN, GUILD_OWNER
 from nonebot.log import logger
 
@@ -27,12 +27,59 @@ class QQPlatform(Platform):
     private_identity_kinds = frozenset({"c2c_user"})
 
     def image_attachments(self, event: Event) -> tuple[str, ...]:
+        return self._image_urls(getattr(event, "attachments", None) or ())
+
+    def reply_image_attachments(self, event: Event) -> tuple[str, ...]:
+        reply = getattr(event, "reply", None)
+        if not reply or getattr(event, "attachments", None):
+            return ()
+        if isinstance(event, C2CMessageCreateEvent):
+            # QQ replies contain no group identifier. Only a private user's own
+            # quoted message can be attributed to this conversation.
+            if (
+                event.message_type != 103
+                or not event.message_scene
+                or event.message_scene.source not in ("", "default")
+                or not reply.author
+                or reply.author.bot
+                or reply.author.member_openid
+                or (reply.author.id and reply.author.id != event.author.id)
+                or not (reply.author.user_openid or "").strip()
+                or reply.author.user_openid != event.author.user_openid
+                or not (reply.msg_idx or "").strip()
+            ):
+                return ()
+            # ext can also contain this message's own msg_idx and other metadata.
+            refs = [v for v in event.message_scene.ext if v.startswith("ref_msg_idx=")]
+            matches = [item for item in event.msg_elements or () if item.msg_idx == reply.msg_idx]
+            if refs != [f"ref_msg_idx={reply.msg_idx}"] or len(matches) != 1 or matches[0] is not reply:
+                return ()
+        elif isinstance(event, GuildMessageEvent) and not isinstance(event, DirectMessageCreateEvent):
+            if (
+                not event.message_reference
+                or not reply.id.strip()
+                or event.message_reference.message_id != reply.id
+                or not reply.channel_id.strip()
+                or reply.channel_id != event.channel_id
+                or not reply.guild_id.strip()
+                or reply.guild_id != event.guild_id
+                # src_guild_id identifies the originating guild of a private message.
+                or event.src_guild_id
+                or reply.src_guild_id
+            ):
+                return ()
+        else:
+            return ()
+        return self._image_urls(reply.attachments or ())
+
+    @staticmethod
+    def _image_urls(attachments) -> tuple[str, ...]:
         urls = []
-        attachments = getattr(event, "attachments", None) or ()
         for index, item in enumerate(attachments, 1):
             # Never log the full URL, userinfo, path, query or raw MIME. Unknown
             # CDN hosts need diagnosis, so expose only a bounded DNS hostname.
-            if not (item.content_type or "").startswith("image/"):
+            # The QQ SDK's guild MessageAttachment is an image and has no MIME field.
+            if not isinstance(item, MessageAttachment) and not (item.content_type or "").startswith("image/"):
                 logger.info("QQ upload attachment: index={} result=non_image", index)
                 continue
             if not item.url:
