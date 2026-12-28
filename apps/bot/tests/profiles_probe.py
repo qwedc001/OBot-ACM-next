@@ -84,6 +84,8 @@ async def main():
                     for name in ("CF", "cOdEfOrCeS", f"Cp{separator}Cf"):
                         assert "profile:codeforces:MiXeD" in await request(f"!{name} user MiXeD", role)
                         assert "用法：/cf duel" in await request(f"/{name} duel", role)
+                    duel = await request("!CF duel", role)
+                    assert "用法：!cf duel" in duel and "!help cf" in duel
                     for names, platform, handle in (
                         (("cf", "codeforces"), "codeforces", "example"),
                         (("atc", "atcoder"), "atcoder", "example"),

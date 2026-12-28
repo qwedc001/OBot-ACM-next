@@ -18,7 +18,13 @@ async def main():
         root = Path(directory)
         empty = root / "empty.env"
         empty.write_text("")
-        nonebot.init(_env_file=empty, driver="~fastapi+~httpx+~websockets", qq_bots=[], log_level="ERROR")
+        nonebot.init(
+            _env_file=empty,
+            driver="~fastapi+~httpx+~websockets",
+            command_start={"/", "!", "!!"},
+            qq_bots=[],
+            log_level="ERROR",
+        )
         from framework.config import Settings
         from framework.integration.lifecycle import install_lifecycle
         from framework.migrate import upgrade
@@ -97,6 +103,9 @@ async def main():
                 patch.object(Bot, "send_to_group", AsyncMock(side_effect=send)),
                 patch.object(services.clients.hydro, "validate", AsyncMock()),
             ):
+                for text in ("!!board", "!!board user", "!!BOARD push"):
+                    response = str((await request(text))[0])
+                    assert "!!board " in response and "/board " not in response
                 for text in ("/board user", "/CP.BOARD user"):
                     assert "用法：" in str((await request(text))[0])
                 assert "/board push status" in str((await request("/board push"))[0])

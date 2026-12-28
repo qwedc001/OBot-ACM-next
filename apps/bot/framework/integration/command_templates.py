@@ -12,6 +12,13 @@ require("nonebot_plugin_alconna")
 from nonebot_plugin_alconna import Extension, UniMessage  # noqa: E402
 
 
+def usage_prefix(event) -> str:
+    """Use the exact configured prefix for explicit plugin usage replies."""
+    text = event.get_plaintext().lstrip()
+    starts = get_driver().config.command_start
+    return max((start for start in starts if text.startswith(start)), key=len, default="/")
+
+
 async def bare_subcommand(event, bot, state, result) -> bool:
     """Additional assign check for a first-level action with no selected child."""
     return not any(child.subcommands for child in result.subcommands.values())

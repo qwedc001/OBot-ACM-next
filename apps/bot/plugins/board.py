@@ -5,14 +5,14 @@ from functools import wraps
 from typing import Literal
 
 from arclet.alconna import Args, Subcommand
-from nonebot.adapters import Bot
+from nonebot.adapters import Bot, Event
 from nonebot.plugin import PluginMetadata
 
 from framework.board import BoardError
 from framework.catalog import CommandDirectory, CommandSpec, catalog
 from framework.clients.jobs import QueueClosed, QueueFull
 from framework.integration.command_context import BotServices, CommandContext, Reply
-from framework.integration.command_templates import bare_subcommand
+from framework.integration.command_templates import bare_subcommand, usage_prefix
 from framework.integration.commands import template_command
 from framework.integration.peeper_cli import PeeperCLIError
 from framework.integration.platforms import get_platform
@@ -91,19 +91,24 @@ PUSH_USAGE = (
 )
 
 
+def board_usage(event: Event, *lines: str) -> str:
+    prefix = usage_prefix(event)
+    return "\n".join(prefix + line[1:] if line.startswith("/") else line for line in lines)
+
+
 @board.assign("user", additional=bare_subcommand)
-async def handle_board_user_help(reply: Reply):
-    await reply.finish("用法：\n" + "\n".join(USER_USAGE))
+async def handle_board_user_help(event: Event, reply: Reply):
+    await reply.finish(board_usage(event, "用法：", *USER_USAGE))
 
 
 @board.assign("push", additional=bare_subcommand)
-async def handle_board_push_help(context: CommandContext, services: BotServices, reply: Reply):
+async def handle_board_push_help(event: Event, context: CommandContext, services: BotServices, reply: Reply):
     await services.boards.require_manage(context)
-    await reply.finish("用法：\n" + "\n".join(PUSH_USAGE))
+    await reply.finish(board_usage(event, "用法：", *PUSH_USAGE))
 
 
 @board.assign("$main")
-async def handle_board_help(context: CommandContext, services: BotServices, reply: Reply):
+async def handle_board_help(event: Event, context: CommandContext, services: BotServices, reply: Reply):
     lines = [
         "训练榜单",
         "参数：<必填>，[可选]，a|b 表示任选其一",
@@ -125,7 +130,7 @@ async def handle_board_help(context: CommandContext, services: BotServices, repl
                 "/board starred [on|off|toggle] [配置名] — 设置打星用户显示，默认切换",
             )
         )
-    await reply.finish("\n".join(lines))
+    await reply.finish(board_usage(event, *lines))
 
 
 @board.assign("bind")
