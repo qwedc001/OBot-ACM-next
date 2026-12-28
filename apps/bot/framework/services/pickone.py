@@ -73,11 +73,22 @@ class PickOneService(Service):
         async with self.curation.sessions() as session:
             row = await session.get(PickOneContext, scene.key)
             value = getattr(row, field) if row else None
+            if field == "preview":
+                entries = self._recent_previews(value, time.time())
+                return {key: entry["ids"] for key, entry in entries.items()}
             return value if value and time.time() - value["at"] < 86400 else None
 
-    async def select(self, context, keyword, query="", prefix=None):
-        preview = await self._recall(context.scene, "preview") or {}
-        return await self.in_scene(context, chat.select, keyword, query, prefix, preview)
+    @staticmethod
+    def _recent_previews(value, now):
+        if not value:
+            return {}
+        # Upgrade the original one-preview record when this scene is next used.
+        entries = {value["category"]: value} if "category" in value else value
+        return {key: entry for key, entry in entries.items() if now - entry["at"] < 86400}
+
+    async def select(self, context, keyword, query="", prefix=None, *, with_hint=False):
+        previews = await self._recall(context.scene, "preview") if prefix else {}
+        return await self.in_scene(context, chat.select, keyword, query, prefix, previews, with_hint)
 
     async def picked(self, context, category, stat):
         await self.in_scene(context, chat.picked, category.img_key, stat.name)
@@ -87,16 +98,20 @@ class PickOneService(Service):
         return await self.in_scene(context, chat.preview, keyword)
 
     async def remember_preview(self, context, category, images):
-        await self._remember(
-            context.scene,
-            "preview",
-            {"category": category.img_key, "ids": [item["hash_id"] for item in images]},
-        )
+        async with self.curation.sessions() as session, session.begin():
+            # Claim the SQLite write transaction before reading the JSON map,
+            # so simultaneous previews of two libraries preserve both entries.
+            await session.execute(insert(PickOneContext).values(scene=context.scene.key).on_conflict_do_nothing())
+            row = await session.get(PickOneContext, context.scene.key)
+            now = time.time()
+            entries = self._recent_previews(row.preview, now)
+            entries[category.img_key] = {"ids": [item["hash_id"] for item in images], "at": now}
+            row.preview = entries
 
     async def target(self, context, keyword=None, prefix=None):
-        if keyword is not None:
-            cat, stat, _ = await self.select(context, keyword, prefix=prefix)
-            return cat.img_key, stat.name
+        if keyword is not None or prefix is not None:
+            previews = await self._recall(context.scene, "preview")
+            return await self.in_scene(context, chat.write_target, keyword, prefix, previews)
         last = await self._recall(context.scene, "last")
         if not last:
             raise chat.StoreError(
@@ -123,9 +138,10 @@ class PickOneService(Service):
             raise AccessDenied("Group administrator required")
         scope = scene_scope(context.scene)
         store = self.curation.group_pickone(scope)
-        await self.curation.run(chat.create_category, store, key, title, context.actor.id, aliases)
+        created = await self.curation.run(chat.create_category, store, key, title, context.actor.id, aliases)
         async with self.curation.sessions() as session, session.begin():
             await session.execute(insert(PickOneLibrary).values(scope=scope).on_conflict_do_nothing())
+        return created
 
     async def manage(self, context, operation, *args):
         """Group-only Dashboard operations share the same files and bot authority."""
@@ -139,25 +155,21 @@ class PickOneService(Service):
         # Resolve before checking attachments so missing/ambiguous categories
         # receive useful feedback even when the user hasn't attached an image.
         cat = await self.in_scene(context, lambda repo, store: chat.category(store, keyword, fuzzy=False))
-        display = await self.in_scene(context, chat.describe_category, cat)
+        label = chat.category_label(cat)
         if not urls:
             raise chat.StoreError(
-                f"准备上传到{display['label']}，但未识别到图片。\n"
-                f"请将图片和 /添加 {display['command_key']} 放在同一条消息中。"
+                f"准备上传到{label}，但未识别到图片。\n"
+                f"请将图片和 /添加 {cat.img_key} 放在同一条消息中。"
                 "\n移动端可长按编辑框进入全屏输入模式以附加图片喵"
             )
         if len(urls) > 4:
-            raise chat.StoreError(f"{display['label']}：每次最多上传 4 张图片，请分批发送。")
-        admin = await self.is_admin(context)
-        # Resolve once before fetching attachments. Group managers may only
-        # bypass review in their own group's library, never the public one.
-        admin = admin or (cat.img_key.startswith("group:") and await self.manages_group(context))
+            raise chat.StoreError(f"{label}：每次最多上传 4 张图片，请分批发送。")
         results = {
             "added": 0,
             "pending": 0,
             "duplicate": 0,
             "failed": 0,
-            "category": display["label"],
+            "category": label,
             "errors": [],
         }
         from ..clients.http import UpstreamError
@@ -165,8 +177,11 @@ class PickOneService(Service):
         for url in urls:
             try:
                 data = await self.http.download(url, limit=chat.MAX_IMAGE_BYTES)
+                admin = await self.is_admin(context) or (
+                    cat.img_key.startswith("group:") and await self.manages_group(context)
+                )
                 status, _, _ = await self.in_scene(
-                    context, chat.upload, cat.img_key, data, context.actor.id, admin
+                    context, chat.upload, keyword, data, context.actor.id, admin, cat.img_key
                 )
                 results[status] += 1
             except (chat.StoreError, UpstreamError, ValueError) as error:
