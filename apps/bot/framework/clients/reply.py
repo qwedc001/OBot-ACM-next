@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -14,7 +15,9 @@ if TYPE_CHECKING:
 
 type Builder = Callable[["Event | SendTarget", Message, bool | None], Awaitable[Any]]
 type Sender = Callable[["Bot", SendTarget, Any], Awaitable[Any]]
-type DeliveryObserver = Callable[[float, float, bool], None]
+type PassiveDelivery = tuple["Bot", "Event", Message]
+type ImageFilter = Callable[["Event", Message], AbstractAsyncContextManager[Message]]
+type DeliveryObserver = Callable[[float, float, bool, PassiveDelivery | None], None]
 
 
 class DeliveryFailed(Exception):
@@ -56,10 +59,11 @@ class ReplyClient(Client):
     def __init__(self):
         self._adapters: dict[str, _Adapter] = {}
         self.on_delivery: DeliveryObserver | None = None
+        self.image_filter: ImageFilter | None = None
 
-    def _report(self, started: float, delivered: bool) -> None:
+    def _report(self, started: float, delivered: bool, passive: PassiveDelivery | None = None) -> None:
         if self.on_delivery is not None:
-            self.on_delivery(started, time.perf_counter(), delivered)
+            self.on_delivery(started, time.perf_counter(), delivered, passive)
 
     def register(
         self,
@@ -112,15 +116,20 @@ class ReplyClient(Client):
         adapter = self._adapter(bot.adapter.get_name())
         started, delivered = time.perf_counter(), False
         try:
-            native = await adapter.build(event, self._checked_message(adapter, content), at_sender)
-            try:
-                result = await bot.send(event, native)
-            except Exception as error:
-                raise DeliveryFailed.from_exception(error) from None
-            delivered = True
-            return result
+            message = self._checked_message(adapter, content)
+            scope = nullcontext(message)
+            if self.image_filter and any(isinstance(part, Image) for part in message.parts):
+                scope = self.image_filter(event, message)
+            async with scope as outgoing:
+                native = await adapter.build(event, outgoing, at_sender)
+                try:
+                    result = await bot.send(event, native)
+                except Exception as error:
+                    raise DeliveryFailed.from_exception(error) from None
+                delivered = True
+                return result
         finally:
-            self._report(started, delivered)
+            self._report(started, delivered, (bot, event, message) if delivered else None)
 
     async def finish(
         self,

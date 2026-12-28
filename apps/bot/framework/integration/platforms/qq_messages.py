@@ -7,6 +7,7 @@ from nonebot.adapters import Bot, Event
 from nonebot.adapters.qq import Message as QQMessage
 from nonebot.adapters.qq import MessageSegment
 from nonebot.adapters.qq.event import (
+    C2CMessageCreateEvent,
     DirectMessageCreateEvent,
     GroupMessageCreateEvent,
     GuildMessageEvent,
@@ -27,7 +28,8 @@ from nonebot.adapters.qq.models import (
     Button as QQButton,
 )
 
-from ...messages import Image, Keyboard, Markdown, Message, SendTarget, Text
+from ...clients.reply import UnsupportedContent
+from ...messages import Image, Keyboard, Markdown, Message, SendTarget, Text, Voice
 
 
 async def build_qq_reply(event: Event | SendTarget, message: Message, at_sender: bool | None) -> QQMessage:
@@ -42,6 +44,10 @@ async def build_qq_reply(event: Event | SendTarget, message: Message, at_sender:
             raise ValueError("Active delivery has no sender to mention")
     elif not isinstance(event, MessageEvent):
         raise ValueError("QQ replies require a message event")
+    if any(isinstance(part, Voice) for part in message.parts):
+        if len(message.parts) != 1 or not isinstance(event, (C2CMessageCreateEvent, GroupMessageCreateEvent)):
+            raise UnsupportedContent("QQ voice requires a standalone direct or group reply")
+        return QQMessage(MessageSegment.file_audio(message.parts[0].data, file_name="voice.silk"))
     images = sum(isinstance(part, Image) for part in message.parts)
     markdowns = sum(isinstance(part, Markdown) for part in message.parts)
     keyboards = sum(isinstance(part, Keyboard) for part in message.parts)

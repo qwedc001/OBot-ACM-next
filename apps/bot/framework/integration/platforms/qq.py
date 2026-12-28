@@ -7,6 +7,7 @@ from nonebot.adapters import Bot, Event
 from nonebot.adapters.qq.event import (
     C2CMessageCreateEvent,
     DirectMessageCreateEvent,
+    GroupAtMessageCreateEvent,
     GroupMessageCreateEvent,
     GuildMessageEvent,
 )
@@ -15,7 +16,7 @@ from nonebot.adapters.qq.permission import GROUP_ADMIN, GROUP_OWNER, GUILD_ADMIN
 from nonebot.log import logger
 
 from ...contracts import ExternalIdentity, MentionedUser, SceneKind, SceneRef
-from ...messages import Image, Keyboard, Markdown, Message, SendTarget, Text
+from ...messages import Image, Keyboard, Markdown, Message, SendTarget, Text, Voice
 from .base import Incoming, Platform
 from .qq_messages import build_qq_reply, send_qq_to
 from .qq_transport import QQAdapter
@@ -23,7 +24,7 @@ from .qq_transport import QQAdapter
 
 class QQPlatform(Platform):
     adapter_type = QQAdapter
-    supported_segments = frozenset({Text, Image, Markdown, Keyboard})
+    supported_segments = frozenset({Text, Image, Markdown, Keyboard, Voice})
     private_identity_kinds = frozenset({"c2c_user"})
 
     def image_attachments(self, event: Event) -> tuple[str, ...]:
@@ -97,6 +98,24 @@ class QQPlatform(Platform):
         else:
             raise ValueError("Unsupported QQ message event")
         return Incoming(identity, scene, event.id)
+
+    def sent_by_bot(self, bot: Bot, event: Event) -> bool:
+        author = event.author
+        if getattr(author, "bot", False):
+            return True
+        ids = {bot.self_id}
+        try:
+            ids.add(bot.self_info.id)
+        except RuntimeError:
+            pass
+        return author.id in ids or event.get_user_id() in ids
+
+    def public_group_message(self, event: Event) -> bool:
+        return (
+            isinstance(event, GroupMessageCreateEvent)
+            and not isinstance(event, GroupAtMessageCreateEvent)
+            and not event.is_tome()
+        )
 
     async def group_admin(self, bot: Bot, event: Event) -> bool:
         return bool(await (GROUP_ADMIN | GROUP_OWNER | GUILD_ADMIN | GUILD_OWNER)(bot, event))

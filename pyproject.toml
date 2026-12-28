@@ -23,6 +23,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+voice = [
+    "audioop-lts>=0.2.1,<1 ; python_version >= '3.13'",
+    "pilk>=0.2.4,<1",
+    "pypinyin>=0.50,<1",
+]
 ocr = ["easyocr>=1.7.2,<2"]
 render = [
     "filelock>=4.7.0",

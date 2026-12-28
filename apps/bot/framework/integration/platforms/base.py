@@ -44,6 +44,13 @@ class Platform(ABC):
     async def send_to(self, bot: Bot, target: SendTarget, message: Any) -> Any:
         """Use the native SDK's proactive delivery and upload methods."""
 
+    def sent_by_bot(self, bot: Bot, event: Event) -> bool:
+        return event.get_user_id() == bot.self_id
+
+    def public_group_message(self, event: Event) -> bool:
+        """Only adapters with ordinary, non-addressed group events opt in."""
+        return False
+
     def send_target(self, bot: Bot, scene: SceneRef) -> SendTarget:
         """Optional scene routing for opted-in scheduled workflows."""
         raise NotImplementedError("Platform has no scene-to-target mapping")

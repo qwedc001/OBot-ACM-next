@@ -1,6 +1,7 @@
 """Application dependencies, authorization and metrics in native matcher hooks."""
 
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Annotated
 from uuid import uuid4
@@ -8,19 +9,19 @@ from uuid import uuid4
 from nonebot.adapters import Bot, Event
 from nonebot.dependencies import Dependent
 from nonebot.log import logger
-from nonebot.matcher import Matcher, current_matcher
+from nonebot.matcher import Matcher, current_event, current_matcher
 from nonebot.message import event_preprocessor, run_postprocessor, run_preprocessor
 from nonebot.params import Depends
 from nonebot.typing import T_State
 from nonebot.utils import flatten_exception_group
 
 from ..catalog import CommandSpec
-from ..clients.reply import DeliveryFailed, ReplyClient
+from ..clients.reply import DeliveryFailed, PassiveDelivery, ReplyClient
 from ..contracts import AccessDenied, RequestContext
 from ..runtime import Services, get_services
 from ..telemetry import CommandRun
 from .permissions import command_check
-from .platforms import make_context
+from .platforms import get_platform, make_context
 
 _STATE = "_framework_command_execution"
 _SPEC = "_framework_command_spec"
@@ -89,11 +90,31 @@ BotServices = Annotated[Services, Depends(get_services)]
 Reply = Annotated[ReplyClient, Depends(reply_client)]
 
 
-def observe_delivery(started: float, finished: float, delivered: bool) -> None:
+def filter_images(event, message):
+    """Only apply preferences from the active command to that command's own replies."""
+    matcher = current_matcher.get(None)
+    execution = matcher.state.get(_STATE) if matcher else None
+    if current_event.get(None) is event and isinstance(execution, _Execution) and execution.context:
+        return get_services().media.prepare(execution.context.actor, message)
+    return nullcontext(message)
+
+
+def observe_delivery(
+    started: float, finished: float, delivered: bool, passive: PassiveDelivery | None = None
+) -> None:
     """Optional client observer installed by integration, without handler interception."""
     services = get_services()
     if delivered:
         services.telemetry.last_sent_at = time.time()
+        if passive:
+            bot, event, message = passive
+            try:
+                scene = get_platform(bot).normalize(bot, event).scene
+            except (ValueError, NotImplementedError):
+                # An unrecognized receipt must not turn a successful send into a failure.
+                pass
+            else:
+                services.chat.remember(scene, message)
     try:
         execution = current_matcher.get().state.get(_STATE)
     except LookupError:

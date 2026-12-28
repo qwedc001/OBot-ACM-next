@@ -11,7 +11,7 @@ from web.app import install_web
 from ..contracts import SceneKind
 from ..runtime import Services
 from .api import build_internal_router
-from .command_context import observe_delivery
+from .command_context import filter_images, observe_delivery
 from .platforms import get_platform, load_platforms, registered_platforms, supports_bot
 
 
@@ -25,6 +25,7 @@ def install_lifecycle(services: Services) -> None:
                 platform.name, platform.build_message, platform.send_to, supported=platform.supported_segments
             )
         services.clients.reply.on_delivery = observe_delivery
+        services.clients.reply.image_filter = filter_images
         await services.start()
 
     driver.on_startup(startup)
@@ -38,10 +39,13 @@ def install_lifecycle(services: Services) -> None:
     async def receive(bot: Bot, event: Event) -> None:
         if event.get_type() != "message" or not supports_bot(bot):
             return
+        platform = get_platform(bot)
+        if platform.sent_by_bot(bot, event):
+            raise IgnoredException("Bot-authored message")
         now = time.monotonic()
         while seen and (next(iter(seen.values())) < now - 120 or len(seen) >= 4096):
             seen.popitem(last=False)
-        incoming = get_platform(bot).normalize(bot, event)
+        incoming = platform.normalize(bot, event)
         key = (
             bot.adapter.get_name(),
             bot.self_id,
@@ -55,9 +59,7 @@ def install_lifecycle(services: Services) -> None:
         services.telemetry.last_received_at = time.time()
         if incoming.scene.kind == SceneKind.GROUP:
             actor = await services.identities.resolve(incoming.identity)
-            await services.scene_access.observe(
-                actor, incoming.scene, await get_platform(bot).group_admin(bot, event)
-            )
+            await services.scene_access.observe(actor, incoming.scene, await platform.group_admin(bot, event))
 
     @driver.on_bot_connect
     async def connected(bot: Bot) -> None:
