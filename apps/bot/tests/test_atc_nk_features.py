@@ -242,3 +242,20 @@ async def test_nk_search_by_name_prefers_last_started_across_categories(nk_clien
     assert not nk_client._search_rows("<table></table>")
     with pytest.raises(UpstreamError):
         nk_client._search_rows('<table><tr class="js-item" data-json="bad"></tr></table>')
+
+
+async def test_nk_exact_numeric_match_precedes_a_later_contest(nk_client, mock_http):
+    from types import SimpleNamespace
+
+    def response(method, url, *, params):
+        cid, start = {13: (2025, 1000), 14: (20251, 9000)}[params["topCategoryFilter"]]
+        data = f'{{"contestId":{cid},"contestStartTime":{start}}}'
+        return SimpleNamespace(text=f"""<table><tr class="js-item" data-json='{data}'></tr></table>""")
+
+    mock_http.request.side_effect = response
+    with patch("framework.clients.nowcoder.time", return_value=10):
+        assert await nk_client.find_contest("2025") == "2025"
+        assert await nk_client.find_contest("2024") == "20251"
+    for invalid in ("<html>Sign in</html>", "<table><tr><td>unexpected</td></tr></table>"):
+        with pytest.raises(UpstreamError):
+            nk_client._search_rows(invalid)

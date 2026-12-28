@@ -127,7 +127,7 @@ cf = profile_command(
         "/cf duel start dp 1600-1800 new",
         "/cf tags",
         "/cf duel challenge 1600-1800 math",
-        "/cf duel accept 1234",
+        "/cf duel accept A1B2C3",
     ),
 )
 atc = profile_command(

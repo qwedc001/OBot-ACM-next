@@ -178,6 +178,9 @@ async def main():
                         assert image.await_args.args[1:] == (mode, "privateOJ")
                         assert image.await_args.kwargs == {"day": day, "verdict": verdict}
                     before = image.await_count
+                    for shortcut in ("/user bind privateOJ", "!用户 unbind privateOJ", "/today list version"):
+                        response = await request(shortcut)
+                        assert len(response) == 1 and "指令匹配失败" in str(response[0])
                     rejected = await request("!评测榜单 not-a-verdict privateOJ")
                     assert len(rejected) == 1 and "评测类型可选" in str(rejected[0])
                     for malformed in (

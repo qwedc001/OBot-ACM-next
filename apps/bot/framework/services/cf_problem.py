@@ -130,7 +130,7 @@ class CFProblemService(Service):
 
     def match_tag(self, tag: str, all_tags: list[str]) -> str | None:
         """Fuzzy match tag against all known tags."""
-        tag = tag.strip().lower()
+        tag = tag.strip().lower().replace(" ", "-")
         if tag in all_tags:
             return tag
         matches = difflib.get_close_matches(tag, all_tags, n=1, cutoff=0.55)
@@ -142,6 +142,19 @@ class CFProblemService(Service):
                 return known
         return None
 
+    async def resolve_tag(self, tag: str | None) -> str | None:
+        """Map a public alias to its original spelling, including real hyphens such as 2-sat."""
+        if not tag or tag.lower() == "all":
+            return None
+        try:
+            tags = await self.get_all_tags()
+        except Exception as error:
+            raise UpstreamError("获取 Codeforces 题目标签列表失败，请稍后重试。") from error
+        matched = self.match_tag(tag, tags)
+        if not matched:
+            raise ValueError(f"未找到匹配的题目标签 [{tag}]。请使用有效标签如 dp, greedy, math 等。")
+        return self._tag_alias_map.get(matched, matched)
+
     async def pick_problem(
         self,
         tag: str | None = None,
@@ -152,21 +165,15 @@ class CFProblemService(Service):
         Pick a random problem based on tag, rating range, and newer_only condition.
         Returns: (success: bool, message: str, problem: dict | None)
         """
+        try:
+            fetch_tag = await self.resolve_tag(tag)
+        except (UpstreamError, ValueError) as error:
+            return False, str(error), None
         tag_matched_msg = ""
-        fetch_tag = tag
-
-        if tag and tag.lower() != "all":
-            try:
-                all_tags = await self.get_all_tags()
-            except Exception:
-                return False, "获取 Codeforces 题目标签列表失败，请稍后重试。", None
-            matched = self.match_tag(tag, all_tags)
-            if not matched:
-                return False, f"未找到匹配的题目标签 [{tag}]。请使用有效标签如 dp, greedy, math 等。", None
+        if fetch_tag and tag:
+            matched = fetch_tag.replace(" ", "-").lower()
             if matched != tag.lower():
                 tag_matched_msg = f"（已将标签匹配为 {matched}）\n"
-            # Use original tag for API query if known
-            fetch_tag = self._tag_alias_map.get(matched, matched)
 
         min_rating, max_rating = None, None
         if rating_range:

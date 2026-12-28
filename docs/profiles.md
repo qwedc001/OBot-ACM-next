@@ -61,10 +61,14 @@ AtCoder 展示头像、当前／最高 Rating、最高段位与晋级提示、�
 | 平台比赛 | `/cf contest`、`/atc contests`、`/nk contest` | 各自复用 `/contest recent <来源>` 的列表、分页和文字降级。 |
 | XCPC 选手 | `/icpc 选手 学校` | `cpc`、`xcpc`、`cpcfinder`、`xcpcfinder`、`cpcfind`、`xcpcfind`、`cpcfd`、`xcpcfd`、`acm`、`icpc`、`ccpc` 和 `大学生程序设计竞赛` 共用同一查询。 |
 
+对战与随机选题使用同一份 CF 标签表，例如 `binary-search` 和 `"binary search"` 指同一个标签，`2-sat` 保留原拼写。双方没有可用题目时取消本次邀请，可立即按新条件发起。题库暂时不可用时保留邀请，在有效期内可重试。
+
+牛客按名称查询时，如果结果中有精确编号，优先选中该场。例如 `/nk standing Alice 2025` 命中 2025 就不会改查 20251。编号未命中时仍可用年份作关键词。榜单最多展示 10 条，按需继续读取后续分页，响应异常时会提示查询失败。
+
 每条消息只执行一个操作。并列的子命令、位置查询和子命令混用时会提示用法。多词学校、题目标签、比赛名等含空格或子命令词的参数请用英文双引号括起，例如 `/cpc Alice "school test"`。
 
 CF、牛客查询合并相同的并发请求，结果短存 20 秒，基础查询总时限 18 秒。CF 接口沿用共享限流。仅个人正式参赛尝试追加表现分和 Rating，按比赛共享 60 秒缓存，补充查询限时 12 秒。已公布成绩直接显示官方分差。比赛进行中或赛后暂未公布时，按当前正式榜和赛前分数估算并注明“预测”。算法沿用旧版 Carrot/TLE 的胜率、并列末位和校正规则，按需在线程内计算。结果不涵盖团体赛、参赛名单不完整或超过 25,000 人的比赛。补充接口失败仍返回基础排名，预测可能随封榜、重测及实际计分资格而改变。
 
 ### 训练榜单快捷入口
 
-`/今日题数`、`/today` 对应 `/board today`，`/昨日总榜`、`/yesterday`、`/full` 对应 `/board yesterday`，`/往期总榜`、`/往日总榜`、`/history` 对应 `/board history`。另有 `/用户`、`/user` 和 `/评测榜单`、`/verdict`，例如 `/用户 name "Alice Smith" xxxOJ`、`/verdict WrongAnswer xxxOJ`。支持长评测名以及 AC、WA 等缩写，忽略大小写、空格、下划线和短横线。未知评测名会提示可用类型，避免模糊匹配误查其他榜单。快捷入口继续使用原本的场景、配置归属与权限校验。
+`/今日题数`、`/today` 对应 `/board today`，`/昨日总榜`、`/yesterday`、`/full` 对应 `/board yesterday`，`/往期总榜`、`/往日总榜`、`/history` 对应 `/board history`。另有 `/用户`、`/user` 和 `/评测榜单`、`/verdict`，例如 `/用户 name "Alice Smith" xxxOJ`、`/verdict WrongAnswer xxxOJ`。支持长评测名以及 AC、WA 等缩写。含空格的完整名称必须放进半角双引号，如 `/verdict "Time Limit Exceeded" xxxOJ`。解析为单个参数后再忽略大小写、空格、下划线和短横线。未知评测名会提示可用类型，避免模糊匹配误查其他榜单。快捷入口继续使用原本的场景、配置归属与权限校验。

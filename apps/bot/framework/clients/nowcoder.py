@@ -42,19 +42,24 @@ class NowcoderClient(ProfileClient):
         candidates = {key: start for group in groups for key, start in group}
         if not candidates:
             return None
+        if name.strip() in candidates:
+            return name.strip()
         now = time()
         # Prefer the most recent started contest; otherwise the nearest future one.
         return min(candidates, key=lambda key: (candidates[key] > now, abs(now - candidates[key]), key))
 
     @staticmethod
     def _search_rows(html):
-        rows = document(html).xpath("//tr[contains(concat(' ', normalize-space(@class), ' '), ' js-item ')]")
+        root = document(html)
+        rows = root.xpath("//tr[contains(concat(' ', normalize-space(@class), ' '), ' js-item ')]")
+        if not rows and (not root.xpath("//table") or root.xpath("//table//tr[td]")):
+            raise UpstreamError("Nowcoder: unexpected contest search page")
         candidates = []
         try:
             for row in rows:
                 data = json.loads(row.get("data-json"))
                 cid = str(data["contestId"])
-                if not cid.isascii() or not cid.isdecimal() or len(cid) > 12:
+                if not cid.isascii() or not cid.isdecimal() or cid.startswith("0") or len(cid) > 12:
                     raise ValueError
                 candidates.append((cid, int(data["contestStartTime"]) / 1000))
         except (TypeError, ValueError, OverflowError, KeyError):

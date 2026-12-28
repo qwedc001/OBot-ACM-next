@@ -108,11 +108,11 @@ class CodeforcesClient(ProfileClient):
         params = {}
         if tag and tag.lower() != "all":
             params["tags"] = tag
-        try:
-            data = await self._api("problemset.problems", **params)
-            return data.get("problems", [])
-        except Exception:
-            return []
+        data = await self._api("problemset.problems", **params)
+        problems = data.get("problems") if isinstance(data, dict) else None
+        if not isinstance(problems, list) or any(not isinstance(p, dict) for p in problems):
+            raise UpstreamError("Codeforces: invalid problemset")
+        return problems
 
     async def get_problem_status(
         self, handle: str, contest_id: int, problem_index: str, min_time: float

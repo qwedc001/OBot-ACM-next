@@ -9,10 +9,13 @@ from collections.abc import Callable
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..clients import http
 from ..clients.codeforces import CodeforcesClient
 from ..contracts import RequestContext
 from ..models import CFBinding, CFDuel, CFUserPtt
+from ..profiles import ProfileNotFound
 from .base import Service
+from .cf_problem import CFProblemService
 
 logger = logging.getLogger(__name__)
 
@@ -93,13 +96,19 @@ class PttSystem:
 
 
 class CFDuelService(Service):
-    dependencies = ("clients.codeforces",)
+    dependencies = ("clients.codeforces", "cf_problem")
 
     @classmethod
     def build(cls, container):
-        return cls(container.session_factory, container.clients.codeforces)
+        return cls(container.session_factory, container.clients.codeforces, container.cf_problem)
 
-    def __init__(self, session_factory: Callable[[], AsyncSession], cf_client: CodeforcesClient):
+    def __init__(
+        self,
+        session_factory: Callable[[], AsyncSession],
+        cf_client: CodeforcesClient,
+        problems: CFProblemService | None = None,
+    ):
+        self.problems = problems or CFProblemService(cf_client)
         self.session_factory = session_factory
         self.cf_client = cf_client
 
@@ -175,6 +184,10 @@ class CFDuelService(Service):
 
         if tag and len(tag) > 64:
             return False, "题目标签过长，请限制在 64 个字符内。"
+        try:
+            tag = await self.problems.resolve_tag(tag)
+        except (http.UpstreamError, ValueError) as error:
+            return False, str(error)
 
         now = time.time()
         async with self.session_factory() as session, session.begin():
@@ -288,7 +301,10 @@ class CFDuelService(Service):
         excludes = sender_excludes | receiver_excludes
 
         # 3. Fetch candidate problems
-        problems = await self.cf_client.get_problemset(duel_tag)
+        try:
+            problems = await self.cf_client.get_problemset(duel_tag)
+        except (http.UpstreamError, ProfileNotFound, TimeoutError):
+            return False, "获取 Codeforces 题目列表失败，请稍后重试。"
         candidates = [
             p
             for p in problems
@@ -300,6 +316,15 @@ class CFDuelService(Service):
 
         # Fallback if too strict: do NOT silently discard tag or rating range!
         if not candidates:
+            # A concurrent acceptance may have claimed this exact invitation.
+            async with self.session_factory() as session, session.begin():
+                changed = await session.execute(
+                    update(CFDuel)
+                    .where(CFDuel.id == duel_id, CFDuel.status == "pending")
+                    .values(status="canceled")
+                )
+                if changed.rowcount != 1:
+                    return False, "对战状态已发生变化。"
             reason_parts = []
             if duel_tag:
                 reason_parts.append(f"标签 [{duel_tag}]")
@@ -308,7 +333,7 @@ class CFDuelService(Service):
             if duel_rating_range:
                 reason_parts.append(f"难度 [{min_r}-{max_r}]")
             filter_desc = "及".join(reason_parts) if reason_parts else f"难度 [{min_r}-{max_r}]"
-            return False, f"未找到符合条件（{filter_desc}）且双方未做过的题目，请更换筛选条件重新发起对战。"
+            return False, f"未找到符合条件（{filter_desc}）且双方未做过的题目，已取消邀请，请更换筛选条件重新发起对战。"
 
         chosen = random.choice(candidates)
 
