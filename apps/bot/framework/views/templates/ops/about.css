@@ -1,0 +1,9 @@
+article { background: #fcfcfc; color: #000; }
+.logo { width: 1030px; height: 128px; display: block; }
+header p { white-space: pre-wrap; margin: 20px 0 108px; font-size: 24px; font-weight: 900; }
+section { background: #00000018; padding: 48px 32px; border-radius: 32px; min-width: 0;
+          display: flex; flex-direction: column; justify-content: center; }
+.core { flex-direction: row; justify-content: space-between; align-items: center; }
+.modules { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin-top: 32px; }
+h2 { font-size: 32px; margin-bottom: 12px; }
+section p { font-size: 20px; color: #0000006c; font-weight: 700; }

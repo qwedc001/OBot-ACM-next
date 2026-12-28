@@ -1,0 +1,16 @@
+<header>
+  <img class="logo" src="{{ logo }}" alt="OBot's ACM">
+  <p>{{ "Integrated Bot for Competitive Programming and More" | join(" ") }}</p>
+</header>
+<section class="core">
+  <div><h2>OBot</h2><p>{{ version }} · 本会话有 {{ count }} 条公开指令</p></div>
+  <img src="{{ chip }}" width="80" height="80">
+</section>
+<div class="modules">
+  {% for section in sections %}
+    <section>
+      <h2>{{ section.name }}</h2>
+      <p>{{ section.count }} 条 · {{ section.help }}</p>
+    </section>
+  {% endfor %}
+</div>

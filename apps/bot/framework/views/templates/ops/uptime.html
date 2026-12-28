@@ -1,0 +1,24 @@
+{% set title, subtitle, color = heading %}
+<header>
+  <h1><span style="background:{{ color }}"></span>{{ title }}</h1>
+  <p>Uptime Robot Monitor · {{ subtitle }}</p>
+</header>
+{% for monitor in rows %}
+<section>
+  <div class="headline">
+    <h3>{{ monitor.label }}</h3>
+    <b class="status {{ monitor.tone }}"><span></span>{{ monitor.status }}</b>
+  </div>
+  {% if monitor.bars %}
+    {# Keep the daily scale fixed for partial histories as well as complete 30-day rows. #}
+    <svg width="1472" height="152" viewBox="0 0 2902 300" xmlns="http://www.w3.org/2000/svg">
+      {% for bar in monitor.bars %}
+        <rect x="{{ loop.index0 * 98 }}" y="{{ 300 - bar.height }}" width="60" height="{{ bar.height }}" rx="30" fill="{{ bar.color }}"/>
+      {% endfor %}
+    </svg>
+  {% else %}
+    <p>暂无每日可用率记录</p>
+  {% endif %}
+</section>
+{% endfor %}
+<div class="timestamp">{{ summary }} · 获取于 {{ fetched }}（北京时间）</div>
