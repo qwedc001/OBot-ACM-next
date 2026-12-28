@@ -128,12 +128,12 @@ async def test_recipe_name_that_ends_in_a_number_precedes_choice(cards):
 
 
 async def test_long_recipe_output_and_text_fallback(cards):
-    lines = [f"- 第{i}步，取出备好的食材，混合均匀后放在一旁备用。" for i in range(130)]
+    lines = [f"- 第{i}步，取出备好的食材，混合均匀后放在一旁备用。" for i in range(160)]
     save(cards.dishes / "示例.md", "# 示例\n## 操作\n" + "\n".join(lines))
     recipe = find_recipe(cards.dishes, "")
     images = list(RecipeBackend().render_pages({"name": recipe.name, "lines": recipe.lines}))
     assert 1 < len(images) <= 6
-    assert all(image.width == 1172 and image.height <= 8192 for image in images)
+    assert all(image.width == 1088 and image.height <= 8192 for image in images)
     fallback = text_chunks((await cards.cook(USER)).text)
     assert all(len(part) <= 1500 for part in fallback)
     assert "".join(fallback) == "\n".join(("菜谱 · 示例", "## 操作", *lines))
@@ -156,3 +156,41 @@ async def test_concurrent_actor_qr_artifacts_use_the_isolated_worker(tmp_path, d
     finally:
         await renderer.close()
         await jobs.close()
+
+
+@pytest.mark.parametrize("color", ["#FDEFF2", "#808080", "#818181"])
+def test_rounded_color_code_survives_both_ink_colors(color):
+    image = ColorBackend().render(
+        {
+            "name": "示例色",
+            "source": "日本传统色",
+            "id": "example",
+            "hex": color,
+            "rgb": ", ".join(map(str, bytes.fromhex(color[1:]))),
+            "hsv": "—",
+        }
+    )
+    assert image.width == 1664
+    assert codes(image.data) == [f"https://gradients.app/zh/color/{color[1:].lower()}".encode()]
+    with Pillow.open(io.BytesIO(image.data)) as picture:
+        assert picture.convert("RGB").getpixel((600, 320)) == tuple(bytes.fromhex(color[1:]))
+
+
+def test_qr_keeps_four_empty_modules_around_the_symbol():
+    from framework.views.tools import qr_symbol
+
+    text = "中" * 341 + "x"
+    image = QrBackend().render({"text": text})
+    symbol = qr_symbol(text, 916)
+    width = image.width
+    cell = width // (symbol["side"] // 2)
+    gap = 4 * cell
+    edges = [
+        (0, 0, width, gap),
+        (0, 0, gap, width),
+        (width - gap, 0, width, width),
+        (0, width - gap, width, width),
+    ]
+    with Pillow.open(io.BytesIO(image.data)) as picture:
+        assert all(picture.crop(edge).convert("L").getextrema() == (255, 255) for edge in edges)
+    assert codes(image.data) == [text.encode()]

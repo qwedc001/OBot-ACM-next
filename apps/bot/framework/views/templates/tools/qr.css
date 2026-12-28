@@ -1,3 +1,4 @@
-article { padding-top: 96px; padding-bottom: 96px; }
-.qr { background: #fff; border-radius: 36px; width: 916px; height: 916px; display: flex; align-items: center; justify-content: center; }
-footer { margin-top: 56px; }
+body, article { background: #fff; }
+.sheet, article { padding: 0; border-radius: 0; }
+.qr { display: flex; justify-content: center; }
+footer { margin: 0 36px 36px; }

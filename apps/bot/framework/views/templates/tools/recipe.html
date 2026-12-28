@@ -1,5 +1,7 @@
 <div class="recipe">
-  {% for heading, text in rows %}
-    {% if heading %}<h2>{{ text }}</h2>{% else %}<p>{{ text }}</p>{% endif %}
+  {% for kind, text in rows %}
+    <p class="{{ kind }}">
+      {% for part in text.split("**") %}{% if loop.index is even %}<strong>{{ part }}</strong>{% else %}{{ part }}{% endif %}{% endfor %}
+    </p>
   {% endfor %}
 </div>

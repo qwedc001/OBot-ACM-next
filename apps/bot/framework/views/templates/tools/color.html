@@ -1,14 +1,11 @@
 {% from "tools/symbol.html" import symbol %}
-<div class="swatch" style="background: {{ color.hex }}; color: {{ '#fff' if light_ink else '#101318' }};">
-  <div class="origin">{{ color.source }}</div>
-  <div class="name">{{ color.name }}</div>
-  <div class="roman">{{ color.id }}</div>
-</div>
+<h1>Color Collect - {{ color.id }}</h1>
+<h2>{{ color.name }}</h2>
 <div class="measurements">
   <div class="values">
     {% for label, value in [('HEX', color.hex), ('RGB', color.rgb), ('HSV', color.hsv)] %}
-      <div class="line"><b>{{ label }}</b><span>{{ value }}</span></div>
+      <div class="line"><span>{{ value }}</span><span class="tag">{{ label }}</span></div>
     {% endfor %}
   </div>
-  {{ symbol(code) }}
+  <div class="code">{{ symbol(code, ink) }}</div>
 </div>
