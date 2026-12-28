@@ -8,6 +8,7 @@ import subprocess
 import sys
 from base64 import b64decode
 from importlib.util import module_from_spec, spec_from_file_location
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -215,3 +216,25 @@ def test_block_measurement_uses_the_supplied_width():
     assert renderer.fit_size(["123"], 200, 56, 40) == 56
     assert renderer.fit_size(["很长的指标" * 3], 200, 56, 40) == 40
     assert renderer.optional_image(b"not a raster") is None
+
+
+def test_measurement_rejects_multiple_siblings_in_one_block():
+    block = view("shared/text.html", rows=["A", "B"])
+    with pytest.raises(ValueError, match="single root"):
+        CardRenderer().measure_blocks([block], width=916)
+
+
+def test_flow_checks_disjoint_column_ranges_before_splitting(monkeypatch):
+    renderer = CardRenderer()
+    monkeypatch.setattr(renderer, "draw", lambda page: page.rows)
+
+    def prepare(rows):
+        return SimpleNamespace(rows=rows, fits=len(rows) <= 4 or 6 <= len(rows) <= 8)
+
+    def breaks(rows):
+        return (size for size in (6, 13) if size <= len(rows))
+
+    rows = list(range(23))
+    assert list(renderer.flow(rows, prepare, layout_breaks=breaks)) == [rows[:8], rows[8:16], rows[16:]]
+    assert list(renderer.flow(rows[:5], prepare, layout_breaks=breaks)) == [rows[:4], rows[4:5]]
+    assert list(renderer.flow(rows[:6], prepare, layout_breaks=breaks)) == [rows[:6]]
