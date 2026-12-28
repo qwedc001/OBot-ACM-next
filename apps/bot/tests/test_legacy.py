@@ -1,7 +1,10 @@
 """Synthetic old files, real ORM, confirmed board scopes and a disposable candidate."""
 
 import json
+import os
 import shutil
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -11,7 +14,7 @@ from sqlalchemy import URL, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from framework.contracts import Role
-from framework.legacy import Conflict, rehearse
+from framework.legacy import Conflict, _expected_schema, rehearse
 from framework.models import BoardSnapshot, CFBinding, CFBindingLog, CFDuel, CFUserPtt, Identity, User
 from framework.services.cf_duel import CFDuelService
 from framework.services.curation import CurationService
@@ -42,6 +45,10 @@ def player(status, handle, history):
 
 @pytest.fixture
 async def stage(database, tmp_path):
+    # The shared ORM fixture builds tables directly. Give it the migration stamp a real upgrade writes.
+    with closing(sqlite3.connect(tmp_path / "test.sqlite3")) as db, db:
+        db.execute("CREATE TABLE alembic_version (version_num TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO alembic_version VALUES (?)", (_expected_schema()[0],))
     lib = tmp_path / "lib"
     config = tmp_path / "plan.json"
     users = {
@@ -313,3 +320,106 @@ async def test_snapshot_replay_never_overwrites_a_newer_day(stage):
     with pytest.raises(Conflict, match="快照"):
         rehearse(stage.lib, stage.output, stage.config)
     assert stage.output.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "damage", ["empty", "unrelated", "unstamped", "old", "missing-table", "missing-column"]
+)
+async def test_empty_mappings_still_require_current_database(stage, tmp_path, damage):
+    write(stage.lib / "Duel/codeforces.json", {})
+    write(stage.config, {"users": {}, "boards": {}})
+    (stage.lib / f"Peeper-Board-Generator/data/school_1-{DAY}.json").unlink()
+    assert rehearse(stage.lib, stage.source, stage.config)["images"] == 2
+
+    damaged = tmp_path / "wrong.db"
+    if damage in {"empty", "unrelated"}:
+        damaged.touch()
+    else:
+        shutil.copyfile(stage.source, damaged)
+    sql = {
+        "unrelated": "CREATE TABLE wrong(name TEXT)",
+        "unstamped": "DROP TABLE alembic_version",
+        "old": "UPDATE alembic_version SET version_num = 'old'",
+        "missing-table": "DROP TABLE bot_cf_user_ptt",
+        "missing-column": "ALTER TABLE bot_cf_user_ptt RENAME COLUMN ptt TO wrong",
+    }
+    if damage in sql:
+        with closing(sqlite3.connect(damaged)) as db, db:
+            db.execute(sql[damage])
+    original = damaged.read_bytes()
+    for output in (None, stage.output):
+        with pytest.raises(Conflict, match="基线"):
+            rehearse(stage.lib, damaged, stage.config, output)
+        assert damaged.read_bytes() == original
+        assert not stage.output.exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("Contest-List-Renderer/manual_contests.json", "  \n"),
+        ("Contest-List-Renderer/manual_contests.json", '[{"name":"a","name":"b"}]'),
+        ("Pick-One/config.json", '{"cats":{},"cats":{}}'),
+        ("Pick-One/cats/parser.json", '{"x.gif":{"likes":0,"likes":1}}'),
+        ("Pick-One/unknown/parser.json", '{"lost.gif":"keep me"}'),
+        ("Pick-One/cats/parser.json", '{"lost":"keep me"}'),
+        ("Pick-One/cats/parser.json", '{"lost.gif":null}'),
+    ],
+)
+async def test_inventory_rejects_silent_data_loss(stage, name, content):
+    file = stage.lib / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(content)
+    with pytest.raises(Conflict):
+        rehearse(stage.lib, stage.source, stage.config, stage.output)
+    assert file.read_text() == content
+    assert not stage.output.exists()
+
+
+async def test_capture_time_is_part_of_snapshot_identity(stage, tmp_path):
+    file = stage.lib / f"Peeper-Board-Generator/data/school_1-{DAY}.json"
+    original = 1741190700
+    os.utime(file, (original, original))
+    rehearse(stage.lib, stage.source, stage.config, stage.output)
+    original_bytes = stage.output.read_bytes()
+    os.utime(file, (original + 300, original + 300))
+    replay = tmp_path / "replay.sqlite"
+    with pytest.raises(Conflict, match="快照"):
+        rehearse(stage.lib, stage.output, stage.config, replay)
+    assert stage.output.read_bytes() == original_bytes
+    assert not replay.exists()
+    rehearse(stage.lib, stage.source, stage.config, replay)
+    with closing(sqlite3.connect(replay)) as db:
+        assert db.execute("SELECT DISTINCT captured_at FROM bot_board_snapshots").fetchall() == [
+            (original + 300,)
+        ]
+
+
+async def test_null_problem_id_keeps_title_fallback_and_marks_wrong_date(stage):
+    file = stage.lib / f"Peeper-Board-Generator/data/school_1-{DAY}.json"
+    data = json.loads(file.read_text())
+    first = data["submissions"][0]
+    data["submissions"].extend(
+        [
+            dict(first, problem_id=None, problem_name="另一个题目", at=first["at"] + 31 * 86400),
+            dict(first, problem_id=0),
+        ]
+    )
+    write(file, data)
+    counts = rehearse(stage.lib, stage.source, stage.config, stage.output)
+    assert counts["out_of_day_submissions"] == 1
+    with closing(sqlite3.connect(stage.output)) as db:
+        payload = json.loads(db.execute("SELECT payload FROM bot_board_snapshots").fetchone()[0])
+        assert [entry["problem_id"] for entry in payload["submissions"]] == ["", "", "0"]
+
+
+async def test_nested_snapshots_cannot_disappear_into_an_empty_mapping(stage):
+    stage.plan["boards"] = {}
+    write(stage.config, stage.plan)
+    folder = stage.lib / "Peeper-Board-Generator/data"
+    path = folder / f"school_1-{DAY}.json"
+    (folder / "unexpected").mkdir()
+    path.rename(folder / "unexpected" / path.name)
+    with pytest.raises(Conflict, match="平铺"):
+        rehearse(stage.lib, stage.source, stage.config, stage.output)
+    assert not stage.output.exists()
