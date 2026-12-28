@@ -59,7 +59,7 @@ def test_global_menu_is_public_two_levels_with_aliases_and_help():
         child
         for root in admin["items"]
         for child in root["sub_menu_items"]
-        if child["send_message"] == "/maintenance.status"
+        if child["send_message"] == "/help text maintenance.status"
     ]
     assert status and "超管" in status[0]["name"]
 
@@ -215,3 +215,57 @@ async def test_readback_mismatch_keeps_snapshot_for_recovery(tmp_path):
     with pytest.raises(RuntimeError, match="readback differs"):
         await service.sync(bot, backup=tmp_path / "snapshot.json")
     assert (tmp_path / "snapshot.json").exists()
+
+
+def test_module_selection_is_explicit_scoped_and_never_runs_admin_actions():
+    catalog = catalogue(41)
+    catalog.register(
+        CommandSpec(
+            "restart",
+            "git",
+            "restart",
+            "重启",
+            directory=(),
+            scene_permissions=((SceneKind.C2C, Role.SUPERUSER),),
+        )
+    )
+    catalog.register(CommandSpec("nested", "fun", "nested.word", "分组"))
+    menu = MenuService(catalog, QQMenuClient())
+    assert menu.module_sizes() == {"/": 1, "fun": 11, "fun.nested": 1}
+    assert set(menu.modules(include_admin=True)) == {"/", "fun", "fun.nested", "maintenance"}
+    assert [spec.id for spec in menu.modules()["/"]] == ["help"]
+    with pytest.raises(ValueError, match="ten root"):
+        menu.preview(modules=["fun"])
+    items = menu.preview(include_admin=True, command_start="!", modules=["/", "fun.nested", "/"])["items"]
+    assert len(items) == 2
+    messages = [child["send_message"] for root in items for child in root["sub_menu_items"]]
+    assert "!fun.nested.word" in messages and "!help text fun.nested" in messages
+    assert "!help text restart" in messages and "!restart" not in messages
+    assert "!word0" not in messages
+
+
+@pytest.mark.parametrize("modules", [[], ["missing"], ["fun", "private"], ["maintenance"]])
+async def test_bad_selection_cannot_change_remote_menu(tmp_path, modules):
+    client = AsyncMock()
+    menu = MenuService(catalogue(), client)
+    with pytest.raises(ValueError, match="visible modules"):
+        await menu.sync(object(), backup=tmp_path / "never.json", modules=modules)
+    client.get.assert_not_awaited()
+    client.put.assert_not_awaited()
+
+
+async def test_sync_uses_the_exact_preview_selection(tmp_path):
+    menu = MenuService(catalogue(41), QQMenuClient())
+    desired = menu.preview(modules=["/"])
+    bot, adapter = make_bot([Response(200, content=json.dumps({"version": 3, "menu": desired}))])
+    assert await menu.sync(bot, backup=tmp_path / "unused.json", modules=["/"]) == {
+        "changed": False,
+        "verified": True,
+        "version": 3,
+    }
+    assert adapter.request.await_count == 1
+
+
+def test_private_menu_requires_at_least_one_visible_entry():
+    with pytest.raises(ValueError, match="No visible"):
+        MenuService(CommandCatalog(), QQMenuClient()).preview(include_admin=True)
