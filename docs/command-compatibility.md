@@ -7,8 +7,9 @@
 ## 常用写法与变化
 
 - 默认前缀是 `/`，如平台另有配置可用 `!` 等。首词英文大小写兼容，例如 `/RAND num 1 1` 推荐写成 `/rand num 1 1`。动作按表中拼写，账号、文件名、正文和分支名保留大小写。
-- `/contest` 默认查近日，`/contest today` 查今日。用 `all`、`cf`、`atc`、`nk` 或 `manual` 筛选来源。迁移版支持 `/今日比赛 "Example Round" 2`。旧版 `/比赛 "Example Round" 2` 等近日检索，优先使用 `/contest detail "Example Round"` 查候选，再用 `/contest detail cf:1234` 精确定位，避免序号随列表变化。今日列表也可发 `/今日比赛 cf`。
-- `/cpc "Alice Smith" "Example School"` 按姓名和学校查战绩。牛客按编号用 `/nk standing 98765 Alice`，按名称用 `/nk standing-name Alice "Example Round"`，纯数字用户名也适用后一种。`/cf bind 用户名` 发起绑定，`/cf bind` 验证。对战用 `/cf duel challenge 1600 math`，配对码以实际回复为准。对战开始后 `giveup` 和 `cancel` 都可能判负并影响积分。
+- `/contest` 默认查近日，`/contest today` 查今日。用 `all`、`cf`、`atc`、`nk` 或 `manual` 筛选来源，例如 `/contest recent cf` 和 `/今日比赛 cf`。
+- 迁移版的 `/比赛 Cup 2`、`/contest Cup 2` 和 `/近日比赛 Cup 2` 都会选中近日第 2 个匹配项。多词名称或动作同名词加双引号，例如 `/比赛 "today" 2`。限定今日可用 `/今日比赛 "Example Round" 2`。序号为 1–5，按当前列表计算。跨日期查询用 `/contest detail "recent"` 或 `/contest detail "Example Round"`。用回复中的标识精确定位，例如 `/contest detail cf:1234`。
+- `/cpc "Alice Smith" "Example School"` 按姓名和学校查战绩。牛客按编号用 `/nk standing 98765 Alice`，按名称用 `/nk standing-name Alice "Example Round"`，纯数字用户名也适用后一种。`/cf bind 用户名` 发起绑定，`/cf bind` 验证。对战用 `/cf duel challenge 1600 math`，接受挑战时把 `/cf duel accept A1B2C3` 中的六位示例码换成实际配对码。对战开始后 `giveup` 和 `cancel` 都可能判负并影响积分。
 - `/user`、`/用户` 指榜单用户，需继续写 `id` 或 `name`。长评测名需加引号，如 `/board verdict "Time Limit Exceeded" demo`。`/题数排名`、`/题数排行`、`/训练榜单` 推荐写成 `/board rank 20 demo`，人数可填 5–100，默认 20。个人榜单只在私聊管理，群榜单的绑定、原群确认、解绑、推送和打星设置需相应管理权限。`/board push test` 会实际发送测试榜单。
 - 选择和图库保留紧凑中文输入，例如 `/选择茶还是咖啡`、`/来只cats`。支持紧凑的前缀有 `选择`、`来只`、`预览来只`、`预览`、`添加来只`、`添加`、`点赞来只`、`喜欢来只`、`爱来只`、`评论`、`回复`、`评论来只`、`回复来只`。英文入口留空格，`/previewcats` 改为 `/preview cats`。群库上传请附图并明确写 `/添加来只 group:cats`。查询具体图片优先用 `/预览来只 cats 图片ID前缀`。
 - `/guess`、`/1a2b` 开局或查看进度，继续猜用 `/guess 12345`，1A2B 按当局题目输入 4–6 位不同数字，例如四位局用 `/1a2b 1234`。旧方块入口现为花圃游戏，`/tt 16` 开局，`/tt 0 1` 从第一列种植。`晚安`、`睡觉`、`睡觉去了` 无前缀且仅完整匹配。需要附加参数时用 `/sleep mc` 或 `/sleep joking`。普通聊天和复读仅在平台投递相应事件时生效。
@@ -73,7 +74,7 @@
 | `/nk` | `/cp.nk`、`/nc`、`/nowcoder` | 公开 | 牛客 公开账号、比赛和竞赛工具 |
 | `/oier <姓名> [姓名2] [姓名3]` † | `/cp.oier`、`/oierdb`、`/oidb`、`/oi`、`/oifinder`、`/oifind`、`/oifd`、`/OI选手`、`/信息学奥赛` | 公开 | 查询 OI 选手档案与获奖，最多三人 |
 | `/board rank [人数 [配置名]]` † | `/cp.rank`、`/题数排名`、`/题数排行`、`/训练榜单` | 公开 | 查询训练榜单过题数排名（同 /board rank） |
-| `/今日比赛 [来源]` | `/cp.today_contests`、`/今天比赛`、`/今天的比赛`、`/今日的比赛` | 公开 | 查询今日进行的比赛，包含跨日比赛 |
+| `/今日比赛 [来源]` 或 `/今日比赛 <关键词> [序号]` | `/cp.today_contests`、`/今天比赛`、`/今天的比赛`、`/今日的比赛` | 公开 | 查询今日进行的比赛，包含跨日比赛 |
 
 | 推荐动作 | 等价动作或快捷入口（保留原参数） |
 | --- | --- |
@@ -110,6 +111,7 @@
 | `/cf duel accept <配对码>` | — |
 | `/cf duel finish` | — |
 | `/cf duel giveup` | `/cf duel cancel` |
+| `/contest <关键词> [序号]` † | `/比赛`、`/近日比赛`、`/最近的比赛`、`/contests` 同样支持关键词和序号 |
 | `/contest recent [来源]` | — |
 | `/contest today [来源]` | — |
 | `/contest detail <关键词或标识>` | — |
