@@ -5,10 +5,11 @@ from dataclasses import dataclass, replace
 from unicodedata import normalize
 
 # Common OCR confusions on the 13 px Potential line.
-_DIGIT = r"[0-9IilLoO|T]"
-_FIX = str.maketrans("IilL|ToO", "11111100")
+_REPLACEMENTS = dict.fromkeys("IilL|Tt", "1") | dict.fromkeys("oO", "0")
+_DIGIT = rf"[0-9{re.escape(''.join(_REPLACEMENTS))}]"
+_FIX = str.maketrans(_REPLACEMENTS)
 _SEP = r"[.,\s–—-]"
-_CONSTANT = re.compile(rf"(?i)potential\s*:?\s*({_DIGIT}{{1,2}})\s*{_SEP}\s*({_DIGIT})(?!{_DIGIT})")
+_CONSTANT = re.compile(rf"(?i:potential)\s*:?\s*({_DIGIT}{{1,2}})\s*{_SEP}\s*({_DIGIT})(?!{_DIGIT})")
 _CLEAR = re.compile(r"(TL|NC|HC|EC|FR|PM)\s*$", re.I)
 
 
@@ -154,7 +155,7 @@ class Result:
             )
         )
         if len(self.ranked) < 50:
-            lines.append("未识别的格子按 0 计算。")
+            lines.append("未识别的格子按 0 计算，请核对原图。")
         lines.append("\n前 10 首")
         for rank, cell in enumerate(self.ranked[:10], 1):
             constant = "?" if cell.constant is None else f"{cell.constant:.1f}"

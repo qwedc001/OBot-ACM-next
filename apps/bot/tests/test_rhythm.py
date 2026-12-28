@@ -349,3 +349,26 @@ def test_real_rhythm_matcher_and_synthetic_qq_attachments():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "rhythm ok" in result.stdout
+
+
+@pytest.mark.parametrize("ocr", ["10.t", "10.T", "1t.1", "10.İ", "10.ı", "10.?"])
+def test_one_uncertain_constant_does_not_discard_the_sheet(ocr):
+    image = Image.new("L", (1920, 1750))
+    for x in (140, 515):
+        ImageDraw.Draw(image).rectangle((x, 502, x + 25, 508), fill=255)
+    values = iter(["11.0", ocr])
+
+    def recognize(line, allowed):
+        assert allowed == POTENTIAL
+        return f"Potential {next(values)} > 12.3000 PM", 0.92
+
+    result = read_sheet(png(image), recognize)
+    assert "识别到 2/50" in result and "核对" in result
+    cell = Cell.parse(f"POTENTIAL {ocr} > 12.3000 PM")
+    expected = {"10.t": 10.1, "10.T": 10.1, "1t.1": 11.1}
+    assert cell == Cell(12.3, expected.get(ocr), "PM")
+
+
+def test_uncertain_digit_map_applies_to_scores_and_invalid_cells_are_local():
+    assert header_value("t2.30000") == 12.3
+    assert Cell.parse("Potential ?.İ > unreadable") == Cell()
