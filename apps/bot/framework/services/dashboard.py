@@ -44,12 +44,13 @@ class DashboardService(Service):
 
     async def _group_scope(self, context):
         if context.scene.kind == SceneKind.GROUP:
-            if not (
-                context.command_allowed
-                and await context.command_allowed(MANAGE)
-                and await self.scene_access.allowed(context.actor, context.scene)
-            ):
+            if not context.command_allowed or not await context.command_allowed(MANAGE):
                 raise DashboardError("请由群主、群管理员或机器人超级管理员在群内执行。")
+            if not await self.scene_access.allowed(context.actor, context.scene):
+                raise DashboardError(
+                    "工作台尚未确认本群管理权限。请由本群管理员发起，或请维护者登记网页超级管理员身份。"
+                    "仅聊天超级管理员身份不能管理网页。"
+                )
             return scene_scope(context.scene)
         if context.scene.kind not in {SceneKind.C2C, SceneKind.DIRECT}:
             raise DashboardError("请在私聊或群聊中使用 /dashboard。")

@@ -32,7 +32,7 @@ help_command = template_command(
         summary="查看当前可用指令及用法，默认返回图片",
         menu_label="查看帮助",
         usage="/help [text] [模块或指令路径]",
-        examples=("/help", "/help maintenance", "/help ping", "/help text"),
+        examples=("/help", "/help maintenance", "/help whoami", "/help text"),
     ),
     Args["query", str, ""],
     Subcommand("text|t|文字|TEXT|T", Args["query", str, ""]),
