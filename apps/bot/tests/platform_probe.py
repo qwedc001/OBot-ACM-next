@@ -96,9 +96,11 @@ async def main():
         from framework.integration.command_context import Reply
         from framework.integration.commands import command
         from framework.integration.lifecycle import install_lifecycle
+        from framework.integration.permissions import command_check
         from framework.integration.platforms import Incoming, Platform, make_context, register_platform
         from framework.messages import Image, Markdown, SendTarget, Text
         from framework.migrate import upgrade
+        from framework.responses import text_chunks
         from framework.runtime import configure_services
 
         class ProbePlatform(Platform):
@@ -177,6 +179,10 @@ async def main():
             if not expect_reply:
                 assert len(bot.deliveries) == before
                 return event, None
+            if text == "/help" and len(bot.deliveries) > before + 1:
+                sent = [msg for _, _, msg in bot.deliveries[before:]]
+                assert all(part.is_text() for msg in sent for part in msg)
+                return event, ProbeMessage([part for msg in sent for part in msg])
             assert len(bot.deliveries) == before + 1
             return event, bot.deliveries[-1][2]
 
@@ -240,10 +246,14 @@ async def main():
             else:
                 raise AssertionError("Unsupported content must not disappear silently")
             text_bot = ProbeBot(nonebot.get_driver()._adapters["TextOnly"], "text-app")
-            await handle_event(text_bot, ProbeEvent(id="text-help", text="/help", user_id="root"))
-            assert len(text_bot.deliveries) == 1
-            assert "/maintenance.ping" in text_bot.deliveries[0][2].extract_plain_text()
-            assert all(part.is_text() for part in text_bot.deliveries[0][2])
+            text_help = ProbeEvent(id="text-help", text="/help", user_id="root")
+            await handle_event(text_bot, text_help)
+            expected = await services.catalog.help_text(command_check(text_bot, text_help))
+            assert "/maintenance.ping" in expected and "/fun.rand" in expected
+            assert tuple(msg.extract_plain_text() for _, _, msg in text_bot.deliveries) == text_chunks(
+                expected
+            )
+            assert all(part.is_text() for _, _, msg in text_bot.deliveries for part in msg)
             await handle_event(text_bot, ProbeEvent(id="board-directory", text="/board", user_id="member"))
             assert "/board today" in text_bot.deliveries[-1][2].extract_plain_text()
             await handle_event(
