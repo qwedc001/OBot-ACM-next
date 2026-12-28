@@ -1,4 +1,4 @@
-"""Compare fresh eight-thread/eight-process batches, including the whole process tree.
+"""Compare fresh process batches at different concurrency levels, including the whole process tree.
 
 Run: python -m tests.benchmark_render_comparison --repeats 3
 The external sampler stays responsive even if drawing holds the worker's GIL.
@@ -18,7 +18,7 @@ from pathlib import Path
 import psutil
 
 
-def measure(mode, all_help):
+def measure(workers, all_help):
     command = [
         sys.executable,
         "-X",
@@ -26,9 +26,7 @@ def measure(mode, all_help):
         "-m",
         "tests.benchmark_rendering",
         "--workers",
-        "8",
-        "--mode",
-        mode,
+        str(workers),
     ]
     if all_help:
         command.append("--all-help")
@@ -44,15 +42,16 @@ def measure(mode, all_help):
                 children = [parent, *parent.children(recursive=True)]
             except psutil.Error:
                 children = []
+            complete_uss = True
             for child in children:
                 try:
-                    memory = child.memory_full_info()
-                    total_rss += memory.rss
-                    total_uss += memory.uss
-                except psutil.Error:
-                    pass
+                    total_rss += child.memory_info().rss
+                    total_uss += child.memory_full_info().uss
+                except (psutil.Error, AttributeError):
+                    complete_uss = False
             peak_rss = max(peak_rss, total_rss)
-            peak_uss = max(peak_uss, total_uss)
+            if complete_uss:
+                peak_uss = max(peak_uss, total_uss)
             if time.monotonic() > deadline:
                 for child in reversed(children):
                     try:
@@ -66,7 +65,7 @@ def measure(mode, all_help):
         errors.seek(0)
         if process.returncode:
             return {
-                "mode": mode,
+                "workers": workers,
                 "all_help": all_help,
                 "exit_code": process.returncode,
                 "output": output.read().decode("utf-8", errors="replace")[-2000:],
@@ -74,26 +73,21 @@ def measure(mode, all_help):
             }
         result = json.loads(output.read())
         result["tree_peak_rss_mib"] = round(peak_rss / 1024**2, 1)
-        result["tree_peak_uss_mib"] = round(peak_uss / 1024**2, 1)
+        result["tree_peak_uss_mib"] = round(peak_uss / 1024**2, 1) if peak_uss else None
         return result
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument(
-        "--modes",
-        nargs="+",
-        choices=("thread", "thread-locked", "process"),
-        default=["thread", "thread-locked", "process"],
-    )
+    parser.add_argument("--workers", type=int, nargs="+", default=[1, 4, 8])
     args = parser.parse_args()
     for repeat in range(args.repeats):
         # Alternate the order to reduce warm OS-cache/order effects.
-        modes = args.modes if repeat % 2 == 0 else list(reversed(args.modes))
+        levels = args.workers if repeat % 2 == 0 else list(reversed(args.workers))
         for all_help in (False, True):
-            for mode in modes:
-                print(json.dumps({"repeat": repeat + 1, **measure(mode, all_help)}), flush=True)
+            for workers in levels:
+                print(json.dumps({"repeat": repeat + 1, **measure(workers, all_help)}), flush=True)
 
 
 if __name__ == "__main__":

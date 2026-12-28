@@ -1,0 +1,12 @@
+<div class="contest">
+  <div class="index{% if not running %} idle{% endif %}">{{ index }}
+    {% if running %}<div class="track">{% if ratio %}<div style="width:{{ ratio }}%"></div>{% endif %}</div>
+      <div class="et">{{ ratio | int }}% ET</div>{% endif %}
+  </div>
+  <div class="info">
+    <div class="line source">{{ platform_icon }}<span>{{ platform }} · {{ contest.abbr }}</span></div>
+    <div class="event">{{ contest.name }}</div>
+    <div class="line">{{ clock }}<span>{{ time }}</span></div>
+    <div class="line">{{ info }}<span>持续 {{ duration }}{% if contest.supplement %}, {{ contest.supplement }}{% endif %}</span></div>
+  </div>
+</div>

@@ -1,0 +1,18 @@
+article { padding: 40px 48px 38px; color: #171a22; line-height: 1.63;
+          background: linear-gradient({{ veil }} 0 0),
+            {% if colors | length == 3 %}radial-gradient(circle farthest-corner at top left, {{ colors | join(", ") }});
+            {% else %}linear-gradient(to bottom right, {{ colors | join(", ") }});
+            {% endif %}
+}
+footer { margin-top: 24px; }
+.meta, .notes { color: #474f59; }
+.meta { font-size: 28px; }
+h2 { margin: 24px 0 46px; }
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 34px 56px; margin-bottom: 34px; }
+.fact { min-width: 0; }
+.fact p { color: #474f59; font-size: 23px; margin-bottom: 12px; }
+.fact b { font-size: 34px; }
+.track { background: #00000018; height: 4px; margin-bottom: 28px; }
+.track div { background: #31636ca0; height: 4px; }
+.notes { font-size: 23px; display: flex; flex-direction: column; gap: 12px; }
+.supplement { font-size: 28px; margin-bottom: 16px; }

@@ -119,7 +119,7 @@ async def test_internal_api_requires_token_and_local_transport(
     await services.close()
 
 
-async def test_pixie_render_service_produces_png_with_authorized_lease(tmp_path, database):
+async def test_render_service_produces_png_with_authorized_lease(tmp_path, database):
     services = Services(Settings(obot_data_dir=tmp_path), CommandCatalog(), session_factory=database)
     await services.start()
     try:

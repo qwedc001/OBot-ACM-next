@@ -14,8 +14,9 @@ from framework.models import ImageArtifact
 from framework.responses import text_chunks
 from framework.runtime import Services
 from framework.services.help import HelpService
-from framework.views.help import MAX_HEIGHT, HelpPixieBackend
+from framework.views.help import CATEGORY_GAP, MAX_HEIGHT, HelpBackend
 from framework.views.layout import fits
+from framework.views.takumi import CardRenderer
 
 from .conftest import ROOT, USER, access
 
@@ -118,7 +119,8 @@ async def test_superuser_full_help_is_identical_in_group_and_private():
 
 
 async def test_native_png_help_is_private_and_filtered(tmp_path, database):
-    pixie = pytest.importorskip("pixie")
+    from PIL import Image as PILImage
+
     services = Services(
         Settings(obot_data_dir=tmp_path, obot_superusers=frozenset({ROOT.id})),
         help_catalog(),
@@ -139,8 +141,8 @@ async def test_native_png_help_is_private_and_filtered(tmp_path, database):
             artifact = (await session.scalars(select(ImageArtifact))).one()
         assert fits(artifact.width, artifact.height) and artifact.height <= MAX_HEIGHT
         async with services.clients.artifacts.lease(USER, artifact.id) as path:
-            image = pixie.read_image(str(path))
-            assert image.width == artifact.width and image.height == artifact.height
+            with PILImage.open(path) as image:
+                assert image.size == (artifact.width, artifact.height)
             assert path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         with pytest.raises(AccessDenied):
             async with services.clients.artifacts.lease(Actor("other", "other"), artifact.id, is_admin=False):
@@ -200,7 +202,6 @@ async def test_permission_change_during_render_does_not_send_stale_picture(tmp_p
 
 
 async def test_many_commands_paginate_without_omission_or_clipping():
-    pytest.importorskip("pixie")
     catalog = CommandCatalog()
     for index in range(34):
         catalog.register(
@@ -214,26 +215,24 @@ async def test_many_commands_paginate_without_omission_or_clipping():
             )
         )
     model = await catalog.help_model(access())
-    backend = HelpPixieBackend()
-    pages = backend.layout(model)
-    assert pages and all(page.sections[1].get_columns() == 4 for page in pages)
-    assert [
-        item._help.id for page in pages for category in page.categories for item in category.section_items
-    ] == [spec.id for spec in catalog.commands]
-    for page in pages:
-        assert page.measure()[1] <= MAX_HEIGHT
-        assert fits(*page.measure())
-    images = backend.render_pages(model)
+    backend = HelpBackend()
+    renderer = CardRenderer()
+    _, pages = backend.layout(renderer, model)
+    assert pages and all(1 <= len(page) <= 4 for page in pages)
+    assert flatten_ids(pages) == [spec.id for spec in catalog.commands]
+    images = list(backend.pages(renderer, model))
     assert len(images) == len(pages)
-    assert all(
-        struct.unpack(">II", image.data[16:24]) == page.measure()
-        for page, image in zip(pages, images, strict=True)
-    )
-    # Excessively long authored metadata falls back to full text rather than truncation.
+    for image in images:
+        assert struct.unpack(">II", image.data[16:24]) == (image.width, image.height)
+        assert image.width == 4496 and image.height <= MAX_HEIGHT and fits(image.width, image.height)
     oversized = copy.deepcopy(model)
     oversized["groups"][0]["commands"][0]["summary"] = "长说明" * 5000
     with pytest.raises(ValueError, match="exceeds"):
-        backend.layout(oversized)
+        backend.layout(renderer, oversized)
+
+
+def flatten_ids(pages):
+    return [key for page in pages for column in page for group in column for key, _ in group.commands]
 
 
 def layout_model(counts):
@@ -263,54 +262,39 @@ def layout_model(counts):
 
 
 @pytest.mark.parametrize("counts", [(4,), (2, 1), (2, 1, 1), (1,) * 7, (0, 1, 0)])
-def test_help_uses_original_four_column_canvas_and_keeps_all_categories(counts):
-    pytest.importorskip("pixie")
+def test_help_uses_narrow_canvas_only_for_one_command_and_keeps_all_categories(counts):
     model = layout_model(counts)
-    pages = HelpPixieBackend().layout(model)
-    assert all(page.measure()[0] == 4496 and fits(*page.measure()) for page in pages)
-    assert [
-        item._help.id for page in pages for category in page.categories for item in category.section_items
-    ] == [command["id"] for group in model["groups"] for command in group["commands"]]
-    assert not HelpPixieBackend().layout(layout_model((0, 0)))
+    renderer = CardRenderer()
+    options, pages = HelpBackend().layout(renderer, model)
+    assert options["width"] == (1172 if sum(counts) == 1 else 4496)
+    assert flatten_ids(pages) == [command["id"] for group in model["groups"] for command in group["commands"]]
+    assert not HelpBackend().layout(renderer, layout_model((0, 0)))[1]
 
 
 def test_whole_categories_keep_original_order_and_geometry():
-    pytest.importorskip("pixie")
-    from framework.views.renderer.pixie.render_help import _HELP_CATEGORY_PADDING
-
     model = layout_model((1, 4, 2, 1, 3, 1))
-    pages = HelpPixieBackend().layout(model)
-    assert len(pages) == 1
-    page = pages[0]
-    assert [category.str_title.content for category in page.categories] == [
-        f"module{i} · 模块说明" for i in range(6)
-    ]
-    columns, height = page.sections[1]._split_columns(page.categories, _HELP_CATEGORY_PADDING)
-    assert len(columns) <= 4
-    assert [c for column in columns for c in column] == page.categories
-    assert height == max(sum(c.get_height() for c in column) + 136 * (len(column) - 1) for column in columns)
-    assert struct.unpack(">II", HelpPixieBackend().render(model).data[16:24]) == page.measure()
+    renderer = CardRenderer()
+    _, pages = HelpBackend().layout(renderer, model)
+    assert len(pages) == 1 and len(pages[0]) <= 4
+    assert [c.title for column in pages[0] for c in column] == [f"module{i} · 模块说明" for i in range(6)]
+    image = next(HelpBackend().pages(renderer, model))
+    assert image.width == 4496 and fits(image.width, image.height)
 
 
 def test_overflow_preserves_every_command_in_order_and_repeats_category_heading():
-    pytest.importorskip("pixie")
     model = layout_model((140, 3, 2, 1))
     model["groups"][0]["summary"] = "多行模块标题 " * 20
-    pages = HelpPixieBackend().layout(model)
+    renderer = CardRenderer()
+    _, pages = HelpBackend().layout(renderer, model)
     assert len(pages) > 1
-    assert all(fits(*page.measure()) for page in pages)
-    categories = [category for page in pages for category in page.categories]
-    assert [item._help.id for category in categories for item in category.section_items] == [
-        c["id"] for group in model["groups"] for c in group["commands"]
-    ]
-    assert sum(c.str_title.content.startswith("module0 ") for c in categories) > 1
+    assert flatten_ids(pages) == [c["id"] for group in model["groups"] for c in group["commands"]]
+    assert sum(c.title.startswith("module0 ") for page in pages for column in page for c in column) > 1
+    assert all(fits(img.width, img.height) for img in HelpBackend().pages(renderer, model))
 
 
 def test_long_single_module_uses_columns_before_pages():
-    pytest.importorskip("pixie")
-    pages = HelpPixieBackend().layout(layout_model((20,)))
-    assert len(pages) == 1
-    assert sum(len(c.section_items) for c in pages[0].categories) == 20
+    _, pages = HelpBackend().layout(CardRenderer(), layout_model((20,)))
+    assert len(pages) == 1 and len(flatten_ids(pages)) == 20
 
 
 def test_long_text_help_splits_losslessly():
@@ -337,3 +321,19 @@ async def test_explicit_text_help_never_invokes_renderer(tmp_path, database):
         assert isinstance(result, str) and "/help" in result and "/maintenance.status" not in result
     finally:
         await services.close()
+
+
+def test_long_catalog_uses_space_before_large_categories_and_balances_the_whole_reply():
+    # A short first section followed by a category larger than one column used to
+    # leave most of the first column blank and force a nearly empty second page.
+    model = layout_model((2, 17, 10, 4, 9, 3, 2, 2, 1, 2))
+    renderer = CardRenderer()
+    _, pages = HelpBackend().layout(renderer, model)
+    assert len(pages) == 1 and len(pages[0]) == 4
+    assert len(pages[0][0]) == 2
+    assert pages[0][0][-1].title == pages[0][1][0].title
+    assert flatten_ids(pages) == [c["id"] for group in model["groups"] for c in group["commands"]]
+    heights = [sum(g.height for g in col) + CATEGORY_GAP * (len(col) - 1) for col in pages[0]]
+    assert min(heights) > max(heights) * 0.8
+    (image,) = HelpBackend().pages(renderer, model)
+    assert fits(image.width, image.height)

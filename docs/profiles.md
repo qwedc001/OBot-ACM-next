@@ -13,12 +13,12 @@
 三条指令的 `user` 子指令均保留 `identity`、`id`、`card`、`info` 别名，与旧指令兼容。参数缺失或格式不正确返回用法；牛客仅接受数字 UID。`/help cp` 与 dashboard 指令目录自动使用同一份声明。不自动发布 QQ 菜单。
 
 - `plugins/profiles.py`：声明三个模板，每个平台一个 handler，负责收发消息，不含抓取或渲染逻辑。
-- `framework/profiles.py`：不可变资料模型、公开查询错误与文字展示。字段不依赖 NoneBot、QQ 或 pixie。
+- `framework/profiles.py`：不可变资料模型、公开查询错误与文字展示。字段不依赖 NoneBot、QQ 或 Takumi。
 - `framework/clients/{codeforces,atcoder,nowcoder}.py`：各自校验标识、访问固定官方站点、解析为统一模型；不互相调用。HTML 解析放到线程，避免阻塞事件循环。
 - `framework/clients/_cache.py`：资料与头像复用的有限成功缓存、同键请求合并、超时和生命周期；不存数据库、不缓存失败。`_profiles.py` 仅保留资料查询基类与解析工具。Codeforces 对所有 API 调用共享频率限制。
 - `framework/clients/avatars.py`：异步下载白名单站点的头像，并在线程中解码、裁切与标准化；与资料查询、绘图互不耦合。
 - `framework/services/profiles.py`：查询、图片/文字选择、渲染故障降级。通过动态发现接入，网页未来可复用其查询接口。
-- `framework/views/profile.py`：模型到原版配色的转换；`_profile.py` 在绘图线程加载 Pixie，移植原版头像、Rating 色带、统一字号指标格与详情分节；`footer.py` 提供统一信息区。
+- `framework/views/profile.py`：映射段位配色和展示字段，测量指标字号。`views/templates/profile/` 布局头像、Rating 色带、指标格与详情分节，`CardRenderer` 拼入统一信息区。
 
 ## 字段与取舍
 
@@ -34,7 +34,7 @@ AtCoder 展示头像、当前／最高 Rating、最高段位与晋级提示、�
 
 成功资料缓存 60 秒、每平台最多 128 项；同账号并发只请求一次，不同账号可并行，CF 全部 API 共享至少 2.1 秒的请求间隔。每平台最多 32 个未完成查询、单次资料总超时 30 秒、补充接口最多 15 秒；取消某个等待者不取消其他等待者的查询，关闭 Client 时清理全部后台任务。缓存仅在当前进程中存在。
 
-头像成功缓存一小时、最多 128 项，单次超时 8 秒；仅允许配置在代码中的平台公共图片域名、HTTPS 和标准端口，不携带凭据、不跟随重定向。下载以流式累计限制 2 MiB，解码限制 1600 万像素，在线程中生成 176×176 PNG。头像下载、解码失败不影响其余资料；Pixie 绘图继续由 RenderClient 串行工作线程执行，避免原生库并发访问。
+头像成功缓存一小时、最多 128 项，单次超时 8 秒；仅允许配置在代码中的平台公共图片域名、HTTPS 和标准端口，不携带凭据、不跟随重定向。下载以流式累计限制 2 MiB，解码限制 1600 万像素，在线程中生成 176×176 PNG。头像下载、解码失败不影响其余资料。RenderClient 在独立子进程内加载 Takumi，进程间隔离原生对象。
 
 不存在、输入错误、平台不可用分别反馈；反爬页、登录页、结构变更不能误报为不存在。图片能力缺失、绘图依赖不可用或队列繁忙时返回同一份文字资料。HTTP 错误日志不包含完整响应、凭据或用户查询参数。
 

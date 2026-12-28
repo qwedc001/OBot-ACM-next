@@ -10,7 +10,8 @@ apps/bot/framework/
   clients/         Client、HttpClient、RenderClient、ArtifactClient、JobQueue、ReplyClient
   integration/     NoneBot 原生命令、依赖注入、权限、生命周期与内部 API
     platforms/     Platform 契约与 QQ 等平台的具体实现
-  views/           Pixie 帮助布局
+  rendering/       Takumi 字体、测量与 PNG 输出
+  views/           展示字段、分栏、分页和 HTML/CSS 模板
   messages.py      Text / Image / Markdown / Keyboard / SendTarget
   models.py        官方 ORM 应用模型
   catalog.py       指令与帮助的统一声明
@@ -51,9 +52,9 @@ HTTP Client 不知道指令与 matcher。RenderClient 只接收 Actor、view 与
 
 ## 异步与并发
 
-`async def` 本身不能消除同步阻塞。HTTP 使用复用的 `httpx.AsyncClient`，数据库直接使用 ORM 异步会话；JSON 解析、文件读写和摘要计算交给工作线程，Pixie 绘制使用独立子进程。纯内存注册和配置方法保持同步。Plugin 不应直接调用 requests、同步磁盘读取或 Pixie；已有同步业务库必须在 Client 边界转入线程，需要硬性终止的工作改用子进程。
+`async def` 本身不能消除同步阻塞。HTTP 使用复用的 `httpx.AsyncClient`，数据库直接使用 ORM 异步会话；JSON 解析、文件读写和摘要计算交给工作线程，Takumi 绘制使用独立子进程。纯内存注册和配置方法保持同步。Plugin 不应直接调用 requests、同步磁盘读取或 Takumi；已有同步业务库必须在 Client 边界转入线程，需要硬性终止的工作改用子进程。
 
-JobQueue 默认允许 4 个后台任务同时执行，可用 `OBOT_JOB_WORKERS=8` 调整；这不是整个机器人的请求数上限。同 key 保序，不同 key 可以并行；简单维护指令直接执行，不进入绘图队列。RenderClient 每个任务启动一个干净的 Python 子进程，使用私有临时文件传递模型和 PNG，不共享 Pixie 字体／图像对象。超时、调用者取消和关闭时先终止并回收绘图进程，再释放队列位置。Peeper 也使用独立 CLI 工作目录，无全局绘图串行 key。队列仍保留容量、超时与 OCR 等必要的同 key 限制，不包装定时调度器。
+JobQueue 默认允许 4 个后台任务同时执行，可用 `OBOT_JOB_WORKERS=8` 调整；这不是整个机器人的请求数上限。同 key 保序，不同 key 可以并行；简单维护指令直接执行，不进入绘图队列。RenderClient 每个任务启动一个干净的 Python 子进程，使用私有临时文件传递模型和 PNG，不共享 Takumi 字体／图像对象。超时、调用者取消和关闭时先终止并回收绘图进程，再释放队列位置。Peeper 也使用独立 CLI 工作目录，无全局绘图串行 key。队列仍保留容量、超时与 OCR 等必要的同 key 限制，不包装定时调度器。
 
 绘制 backend 必须是可导入、可序列化的模块级对象；运行时不传递闭包、数据库会话、凭据或原生绘图对象。内部 pickle 只读取当前任务自己创建的私有文件，不接受用户上传。详细链路与线程／进程实测见 [并发设计与实验](concurrency.md)。
 
@@ -102,9 +103,9 @@ maintenance 包含 ping、whoami、whoisthis、status；其中 whoami 为 everyo
 
 `/help` 展示当前用户所有可执行的已注册命令，包括已授权的 hidden 项；`/help maintenance` 展开模块，`/help ping` 或 `/help maintenance.ping` 展示详情。目录由可见命令推导，不显示不可访问的模块。系统 COMMAND_SEP 默认英文句点，可切换其他标点；example_alias 允许示例使用已注册短别名，maintenance 已设置。maintainence 是帮助目录纠错别名。
 
-帮助图直接移植原版 OBot 的 Pixie 绘制类，保留字号、间距、深色画布、模块标题和参数标记；适配层仅输入当前目录数据。沿用原版最多四栏和固定栏宽，按实际折行测量高度，保持模块顺序并均衡连续模块的栏高。整模块保持同栏，仅在单模块超出安全高度时按完整指令续栏并重复标题，不裁剪或遗漏指令。边长不超过 8192，像素总量不超过 2400 万；仅超限时分页。排队期间权限变化时重新生成文字；渲染依赖缺失或渲染失败时回退完整过滤后的文字。
+帮助图用 Takumi 模板复现原版 OBot 的深色画布、模块标题和参数标记。单条指令使用单栏卡，多行用法分别排版，嵌套参数保留必填或可选标记。沿用原版最多四栏和固定栏宽，按实际折行测量高度，保持模块顺序并均衡连续模块的栏高。整组能排进一页时保持模块完整。否则按完整指令续栏，重复模块标题，先减少页数再均衡各栏高度。枚举优先在竖线后换行。边长不超过 8192，像素总量不超过 2400 万；仅超限时分页。排队期间权限变化时重新生成文字；渲染依赖缺失或渲染失败时回退完整过滤后的文字。
 
-OBot 自行渲染的图片复用 `views.footer.CardFooter`，包含 `OBot's Next ACM Bot`、公共项目地址、`© OBot-Next-Dev-Team`、当前 `framework.__version__` 与配色，分页图每页保留。信息区参与布局测量；深浅画布只调整文字颜色，规范见 [视觉设计](design.md)。第三方工具（如 Peeper）通过官方 CLI 生成图片，保留其原有布局与署名，不追加 OBot 信息区；尺寸合规时原字节交付，只在超限时等比例缩小。新增自绘 View 接入同一信息区组件，并复用 `views.layout` 的边长、像素预算及 `views.renderer.pixie.model` 原版分栏实现；由各视图按原 OBot 规则确定栏数，不设统一目标比例。
+OBot 自行渲染的图片复用 `views.footer.CardFooter`，包含 `OBot's Next ACM Bot`、公共项目地址、`© OBot-Next-Dev-Team`、当前 `framework.__version__` 与配色，分页图每页保留。信息区参与布局测量；深浅画布只调整文字颜色，规范见 [视觉设计](design.md)。第三方工具（如 Peeper）通过官方 CLI 生成图片，保留其原有布局与署名，不追加 OBot 信息区；尺寸合规时原字节交付，只在超限时等比例缩小。新增自绘 View 接入同一信息区组件，复用 `rendering.limits` 的边长和像素预算。需要分栏时由视图决定栏数，调用 `views.layout.split_columns` 均衡连续区块的高度。
 
 图片随机 ID、大小限制、摘要和 TTL 由 ArtifactClient 管理；只有请求者或真超管能读取。lease 避免清理正在发送的文件，cleanup 删除过期产物。目前没有自动清理定时任务、孤儿文件恢复或跨进程 lease。文件与数据库不是一个原子事务，崩溃可能留下孤儿文件；dashboard 不应公开产物目录。不支持图片的平台直接使用完整的过滤后文字帮助。
 

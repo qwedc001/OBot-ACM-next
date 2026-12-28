@@ -1,0 +1,35 @@
+article {
+  --ink: color-mix(in srgb, {{ colors[-1] }} 32%, black);
+  --rank: color-mix(in srgb, {{ colors[-1] }} 50%, black);
+  --ring: {{ colors[-1] }}58;
+  --band: {{ colors[-1] }}24;
+  --badge: {{ colors[-1] }}30;
+  --pale: color-mix(in srgb, {{ colors[-1] }} 70%, white);
+  background: linear-gradient(#ffffff98 0 0), linear-gradient(to bottom right, #fcfcfc, var(--pale));
+}
+.profile { display: flex; flex-direction: column; gap: {{ layout.section_gap }}px; }
+.identity { display: flex; gap: 48px; align-items: center; color: var(--ink); }
+.avatar { width: 176px; height: 176px; border-radius: 44px; flex: none; background: var(--ring); outline: 7px solid var(--ring); object-fit: cover; }
+.identity-text { min-width: 0; flex: 1; }
+.platform { display: flex; align-items: center; gap: 16px; font-size: 36px; font-weight: 900; }
+.handle { margin-top: 24px; font-weight: 900; font-size: 92px; }
+.social { font-size: 30px; line-height: 52px; font-weight: 700; margin-top: 28px; margin-bottom: 10px; color: #000000ac; }
+.timeline { font-size: 26px; line-height: 44px; font-weight: 700; color: #00000074; }
+.identity + .timeline { margin-top: 28px; }
+.band { padding: 60px 64px 40px; background: var(--band); border-radius: 48px; }
+.band-label { color: #00000074; font-size: 30px; margin-bottom: 10px; }
+.rating-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; }
+.rating { color: var(--ink); font-weight: 900; margin-left: -8px; min-width: 0; }
+.rank { margin-top: 28px; min-width: 0; max-width: 55%; display: flex; flex-direction: column; align-items: flex-end; }
+.badge { margin-right: -28px; color: var(--rank); padding: 14px 28px; border-radius: 52px; background: var(--badge);
+         font-weight: 900; max-width: 100%; }
+.note { font-size: 28px; font-weight: 700; color: #00000074; margin-top: 22px; text-align: right; }
+.metrics { display: grid; grid-auto-rows: 1fr; gap: 32px; }
+.metric { background: #ffffff88; border-radius: 36px; padding: 36px 40px; min-width: 0;
+          min-height: 168px; display: flex; flex-direction: column; justify-content: center; }
+.metric p { color: #00000074; font-size: 26px; font-weight: 700; margin-top: 6px; }
+.detail { padding-left: 28px; position: relative; }
+.detail-marker { position: absolute; width: 6px; height: 30px; left: 0; top: 8px;
+                 border-radius: 3px; background: {{ colors[-1] }}6c; }
+.detail h2 { font-size: 34px; margin-bottom: 26px; }
+.detail p { font-size: 30px; color: #000000ac; line-height: 52px; padding-bottom: 10px; }

@@ -10,21 +10,25 @@ from ..clients.renderer import RenderedImage
 from ..rendering.engine import Engine, raster_image
 from .footer import CardFooter
 from .gradients import ASSETS, Gradient, pick_gradient
+from .layout import CardLayout
 
 TEMPLATES = Path(__file__).with_name("templates").resolve()
+DEFAULT_WIDTH = CardLayout.width(1)
 
 
 @cache
 def _environment():
     from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-    return Environment(
+    environment = Environment(
         loader=FileSystemLoader(TEMPLATES),
         autoescape=True,
         undefined=StrictUndefined,
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    environment.globals["layout"] = CardLayout
+    return environment
 
 
 @lru_cache(maxsize=128)
@@ -72,12 +76,12 @@ class CardRenderer:
         except (OSError, ValueError, Image.DecompressionBombError):
             return None
 
+    def text_width(self, value, size):
+        return self._engine.measure(view("shared/width.html", value=value, size=size)).width
+
     def fit_size(self, values, width, size, minimum):
         """Keep a shared weight and size for a row of metrics. Wrap if the minimum still overflows."""
-        widest = 0
-        for value in values:
-            html = view("shared/width.html", value=value, size=size)
-            widest = max(widest, self._engine.measure(html).width)
+        widest = max((self.text_width(value, size) for value in values), default=0)
         return size if widest <= width else max(minimum, int(size * width / widest))
 
     def measure_blocks(self, blocks, *, width, stylesheet="", dark=False):
@@ -108,7 +112,7 @@ class CardRenderer:
         body,
         *,
         title="",
-        width=1172,
+        width=DEFAULT_WIDTH,
         detail="",
         dark=False,
         tips="",

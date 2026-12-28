@@ -38,8 +38,8 @@ def test_real_nonebot_matchers_help_denial_and_duplicate_event(separator):
         "native_arguments_and_start": True,
         "return_not_sent": True,
         "session_reauthorization": True,
-        "graphical_help": importlib.util.find_spec("pixie") is not None
-        and importlib.util.find_spec("easy_pixie") is not None,
+        "graphical_help": importlib.util.find_spec("takumi_py") is not None
+        and importlib.util.find_spec("jinja2") is not None,
     }
 
 
@@ -79,6 +79,6 @@ def test_core_plugins_run_on_a_second_non_qq_adapter():
         "platform_roles": True,
         "proactive_send": True,
         "unsupported_content_explicit": True,
-        "graphical_help": importlib.util.find_spec("pixie") is not None
-        and importlib.util.find_spec("easy_pixie") is not None,
+        "graphical_help": importlib.util.find_spec("takumi_py") is not None
+        and importlib.util.find_spec("jinja2") is not None,
     }

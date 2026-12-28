@@ -12,6 +12,7 @@ def verify(wheel: Path):
     resources = [
         *(views / "templates").rglob("*.html"),
         *(views / "templates").rglob("*.css"),
+        *(views / "assets").glob("*.png"),
         views / "assets/ui-gradient.json",
         views / "assets/GRADIENTS-LICENSE.txt",
         fonts / "OFL.txt",
