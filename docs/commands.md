@@ -59,6 +59,8 @@ Service 不接收整条指令字符串，不解析 `/help text` 或 `board bind`
 
 ## 当前模块
 
+完整用法见 [OI 选手查询](oier.md)、[榜单与题数排名](boards.md) 和 [比赛查询](contests.md)。
+
 - contests：近日列表、recent、today、detail 各有独立 handler；中文今日比赛别名入口复用同一个列表发送流程。
 - board：bind、confirm、unbind、list、version、push.on、push.off、push.status、push.test、starred、today、yesterday、history、verdict、rank、user.id、user.name 各有独立 handler。
 - oier：原生多值参数接收 1–3 个姓名（多词姓名用引号）；训练题数排名另有 `/题数排名` 独立入口，复用 `/board rank` 发送流程。

@@ -1,14 +1,11 @@
 """Offline OpenAPI JSON schema dumper for OBot FastAPI application."""
 
 import json
-import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "apps" / "bot"))
-
-os.environ.setdefault("ENVIRONMENT", "dev")
 
 import nonebot  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
@@ -29,13 +26,14 @@ def generate_openapi():
     try:
         nonebot.get_driver()
     except ValueError:
-        nonebot.init()
+        nonebot.init(_env_file=None)
 
+    from framework import __version__
     from web.app import install_web
 
     app = FastAPI(
         title="OBot API",
-        version="0.17.0",
+        version=__version__,
         description="OBot-ACM Next Web API and Contracts",
     )
     services = DummyServices()

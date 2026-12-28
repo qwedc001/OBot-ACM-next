@@ -46,7 +46,13 @@ def _integer(value):
 
 
 def _student(item):
-    rating = float(item.get("rating") or 0)
+    raw = item.get("rating")
+    if isinstance(raw, bool):
+        raise ValueError("Invalid rating")
+    try:
+        rating = 0.0 if raw is None else float(raw)
+    except OverflowError as error:
+        raise ValueError("Invalid rating") from error
     if not math.isfinite(rating):
         raise ValueError("Invalid rating")
     name = _text(item, "name")

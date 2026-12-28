@@ -110,6 +110,10 @@ async def test_detail_and_awards_normalization_unknown_contest_preserved():
         ("search", {"data": [None]}),
         ("search", {"data": [student(rating="bad")]}),
         ("search", {"data": [student(rating="NaN")]}),
+        ("search", {"data": [student(rating=True)]}),
+        ("search", {"data": [student(rating=10**400)]}),
+        ("detail", {"data": student(rating=10**400)}),
+        ("detail", {"data": student(rating="Infinity")}),
         ("search", {"data": [], "pagination": {"pages": "3"}}),
         ("detail", {"data": student(2)}),
         ("detail", {"data": None}),
@@ -229,3 +233,20 @@ async def test_overall_deadline_cancels_io_keeps_partial_results_and_stops_batch
         assert "已完成：未找到选手" in text
     svc.client.detail.assert_not_awaited()
     svc.client.awards.assert_not_awaited()
+
+
+async def test_out_of_range_rating_does_not_cancel_following_names():
+    def upstream(request):
+        if name := request.url.params.get("name"):
+            rating = 10**400 if name == "异常" else 12.5
+            return httpx.Response(200, json={"data": [student(name=name, rating=rating)]})
+        if request.url.path.endswith("/participations"):
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": student(rating=None)})
+
+    http = HttpClient(transport=httpx.MockTransport(upstream))
+    try:
+        text = await OIerService(OIerClient(http)).reply(["异常", "测试选手"])
+        assert "数据源暂时不可用" in text and "测试选手" in text and "评分: 0.00" in text
+    finally:
+        await http.close()

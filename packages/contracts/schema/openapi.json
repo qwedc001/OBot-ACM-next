@@ -3,7 +3,7 @@
   "info": {
     "title": "OBot API",
     "description": "OBot-ACM Next Web API and Contracts",
-    "version": "0.17.0"
+    "version": "0.18.0"
   },
   "paths": {
     "/api/plugins/board/bind/inspect": {
