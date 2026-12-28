@@ -67,7 +67,7 @@ async def main():
             deliveries.append(kwargs["message"])
             return {"id": "reply"}
 
-        async def request(text, group=False, role="member"):
+        async def request(text, group=False, role="member", *, silent=False):
             nonlocal counter
             counter += 1
             payload = {
@@ -88,6 +88,9 @@ async def main():
                 event = C2CMessageCreateEvent.model_validate(payload)
             before = len(deliveries)
             await handle_event(bot, event)
+            if silent:
+                assert len(deliveries) == before
+                return []
             assert len(deliveries) > before
             return deliveries[before:]
 
@@ -99,6 +102,15 @@ async def main():
             ):
                 assert "bind" in str((await request("/board"))[0])
                 assert "bind" not in str((await request("/board", group=True))[0])
+                with (
+                    patch.object(services.settings, "obot_board_excluded_scenes", {"qq:app:group:room"}),
+                    patch.object(services.settings, "obot_ignored_unknown_commands", {"/elsewhere", "/board"}),
+                ):
+                    assert "已禁用榜单" in str(await request("/board", group=True, role="admin"))
+                    assert "没有找到" in str(await request("/help text board", group=True))
+                    assert "bind" in str(await request("/board"))
+                    await request("/elsewhere private-argument", group=True, silent=True)
+                    assert "指令匹配失败" in str(await request("/elsewhere2", group=True))
                 assert "starred" in str((await request("/board"))[0])
                 assert "starred" not in str((await request("/board", group=True))[0])
                 assert "权限不足" in str((await request("/board bind groupOJ", group=True))[0])

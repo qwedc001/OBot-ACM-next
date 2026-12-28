@@ -573,6 +573,8 @@ class BoardService(Service):
         return "已通过主动接口发送昨日榜单，请检查是否收到图片。"
 
     async def daily_push(self):
+        from ..scene_rules import board_push_blocked
+
         async with self.sessions() as session:
             configs = (
                 await session.scalars(select(BoardConfig).where(BoardConfig.push_target.is_not(None)))
@@ -580,7 +582,8 @@ class BoardService(Service):
         logger.info("Board daily push started: enabled={}", len(configs))
         for config in configs:
             try:
-                await self._deliver_board(config)
+                if not board_push_blocked(self.settings, config.scope, config.push_target):
+                    await self._deliver_board(config)
             except Exception as error:
                 self.log_push_failure(config, error)
 

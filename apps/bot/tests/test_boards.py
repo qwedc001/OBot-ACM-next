@@ -217,6 +217,11 @@ async def test_daily_push_is_opt_in_and_rechecks_target_before_delivery(database
     boards.reply.send_to.assert_not_awaited()
     target = {"adapter": "QQ", "kind": "c2c", "id": "user", "bot_id": "bot"}
     await boards.push(context(), True, None, target)
+    boards.settings.obot_board_excluded_scenes = frozenset({"qq:bot:c2c:user"})
+    await boards.daily_push()
+    boards.reply.send_to.assert_not_awaited()
+    boards.peeper.render.assert_not_awaited()
+    boards.settings.obot_board_excluded_scenes = frozenset({"qq:other:c2c:user"})
     await boards.daily_push()
     boards.reply.send_to.assert_awaited_once()
     assert boards.reply.send_to.call_args.args[1].id == "user"

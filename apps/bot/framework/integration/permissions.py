@@ -9,6 +9,7 @@ from nonebot.permission import SUPERUSER as CONFIGURED_SUPERUSER
 from ..catalog import CommandSpec
 from ..contracts import Role
 from ..runtime import get_services
+from ..scene_rules import scene_denial
 from .platforms import get_platform, make_context
 
 
@@ -37,6 +38,8 @@ def permission_for(role: Role) -> Permission:
 def command_check(bot: Bot, event: Event) -> Callable[[CommandSpec], Awaitable[bool]]:
     async def check(spec: CommandSpec) -> bool:
         scene = get_platform(bot).normalize(bot, event).scene
+        if scene_denial(get_services().settings, scene, spec):
+            return False
         if not await permission_for(spec.required_role(scene.kind))(bot, event):
             return False
         return scene.kind in spec.scopes or await SUPERUSER(bot, event)
