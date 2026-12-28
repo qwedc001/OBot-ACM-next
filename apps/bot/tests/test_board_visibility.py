@@ -151,3 +151,21 @@ async def test_missing_old_and_future_snapshots_do_not_start_network_queries(dat
         with pytest.raises(BoardError):
             await boards.snapshot(config, day)
     boards.hydro.daily.assert_not_awaited()
+
+
+@pytest.mark.parametrize("operation", ["starred", "configure", "unbind", "push"])
+async def test_group_management_rechecked_after_config_lookup(database, tmp_path, operation):
+    boards = service(database, tmp_path)
+    admin = await group(boards)
+    before = await boards.choose(admin, "xxxoj")
+    ctx = replace(admin, command_allowed=AsyncMock(side_effect=[True, False]))
+    args = {
+        "starred": (False, "xxxoj"),
+        "configure": ({"show_unrated": False}, "xxxoj"),
+        "unbind": ("xxxoj",),
+        "push": (True, "xxxoj", {"kind": "group"}),
+    }
+    with pytest.raises(AccessDenied):
+        await getattr(boards, operation)(ctx, *args[operation])
+    after = await boards.choose(admin, "xxxoj")
+    assert after.options == before.options and after.push_target == before.push_target
