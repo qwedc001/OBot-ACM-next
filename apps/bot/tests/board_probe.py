@@ -140,15 +140,25 @@ async def main():
                     messages = await request("/board today")
                     assert len(messages) == 2 and "正在" in str(messages[0])
                     assert any(part.type == "file_image" for part in messages[1])
-                with patch.object(
-                    services.boards, "user_image", AsyncMock(side_effect=[artifact, group_artifact])
+                group_snapshot = {
+                    "rankings": [{"user": {"uid": "1", "name": "Example", "register_at": 0}}],
+                    "submissions": [],
+                }
+                with (
+                    patch.object(services.boards, "user_image", AsyncMock(side_effect=[artifact, group_artifact])) as card,
+                    patch.object(services.clients.hydro, "daily", AsyncMock(return_value=group_snapshot)),
+                    patch.object(services.clients.hydro, "user", AsyncMock(return_value="private")) as profile,
                 ):
                     messages = await request("/board user id 1 privateOJ")
                     assert len(messages) == 2 and "正在" in str(messages[0])
                     assert any(part.type == "file_image" for part in messages[1])
-                    group_messages = await request("/board user id 1 groupOJ", group=True)
-                    assert len(group_messages) == 2 and "正在" in str(group_messages[0])
-                    assert any(part.type == "file_image" for part in group_messages[1])
+                    for query in ("id 1", "name Example"):
+                        group_messages = await request(f"/board user {query} groupOJ", group=True)
+                        assert len(group_messages) == 1 and "Example" in str(group_messages[0])
+                        assert "private" not in str(group_messages[0])
+                        assert not any(part.type == "file_image" for part in group_messages[0])
+                    card.assert_awaited_once()
+                    profile.assert_not_awaited()
                 with patch.object(services.boards, "image", AsyncMock(return_value=artifact)) as image:
                     for invocation, mode, day, verdict in [
                         ("/board today privateOJ", "now", None, "AC"),

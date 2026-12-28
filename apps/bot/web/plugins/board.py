@@ -137,10 +137,9 @@ def build_router(web):
         context = await scoped_context(account, values.get("scope"))
         if values.get("mode") not in {"today", "yesterday"} or not isinstance(values.get("name"), str):
             raise HTTPException(400, "请选择榜单配置和日期。")
-        artifact = await domain_call(
-            services.boards.image(context, "now" if values["mode"] == "today" else "full", values["name"])
+        data = await domain_call(
+            services.boards.image_bytes(context, "now" if values["mode"] == "today" else "full", values["name"])
         )
-        data = await domain_call(services.clients.artifacts.read(account.actor, artifact.id))
         await scoped_context(account, values.get("scope"))
         return Response(data, media_type="image/png", headers=HEADERS)
 
