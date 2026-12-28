@@ -123,6 +123,12 @@ class CardService(Service):
             actor, "qr", {"text": text}, "二维码", "当前无法发送二维码图片，请稍后重试。", images
         )
 
+    async def link(self, actor, text: str, url: str | None, *, images=True) -> CardReply:
+        """The renderer receives just the public URL, never the account or binding message."""
+        if not url or not url.startswith("https://") or len(url.encode("utf-8")) > MAX_QR_BYTES:
+            return CardReply(text)
+        return await self._reply(actor, "qr", {"text": url}, text, text, images)
+
     async def cook(self, actor, query="", *, images=True) -> CardReply:
         try:
             dish = await asyncio.to_thread(find_recipe, self.dishes, query)

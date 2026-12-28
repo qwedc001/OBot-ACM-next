@@ -221,7 +221,7 @@ class CFProblemService(Service):
             f"标签: {tags}\n"
             f"难度: *{rating}"
         )
-        return True, content, chosen
+        return True, content, {**chosen, "url": prob_url}
 
     async def get_recent_submissions(self, handle: str, count: int = 5) -> tuple[bool, str]:
         """

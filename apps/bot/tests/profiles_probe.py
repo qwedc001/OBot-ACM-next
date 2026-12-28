@@ -14,6 +14,52 @@ from nonebot.adapters.qq.event import C2CMessageCreateEvent, GroupAtMessageCreat
 from nonebot.message import handle_event
 
 
+async def check_problem_codes(services, request):
+    """One selection per command, preserving its exact text when rendering is unavailable."""
+    cf = "https://example.org/cf"
+    atc = "https://example.org/atc"
+    submit = "https://example.org/submit"
+    with (
+        patch.object(services.clients.renderer, "render_pages", AsyncMock(side_effect=ImportError)) as draw,
+        patch.object(
+            services.cf_problem, "pick_problem", AsyncMock(return_value=(True, "CF fixture", {"url": cf}))
+        ) as choose_cf,
+        patch.object(
+            services.clients.atcoder,
+            "pick_problem",
+            AsyncMock(
+                return_value={
+                    "title": "Sample https://example.org/untrusted",
+                    "index": "A",
+                    "contest_id": "abc001",
+                    "difficulty": 1200,
+                    "url": atc,
+                }
+            ),
+        ) as choose_atc,
+        patch.object(
+            services.cf_binding,
+            "start_binding",
+            AsyncMock(return_value=(True, "Binding fixture", {"url": submit, "token": "synthetic"})),
+        ) as start,
+    ):
+        for command, expected, url in (
+            ("/cf prob dp 1400", "CF fixture", cf),
+            ("/atc prob abc", "A. Sample", atc),
+            ("/cf bind Demo", "Binding fixture", submit),
+        ):
+            assert expected in await request(command, "private")
+            assert draw.await_args.args[1:] == ("qr", {"text": url})
+        assert draw.await_count == 3
+        for select in (choose_cf, choose_atc, start):
+            select.assert_awaited_once()
+        start.return_value = False, "Binding unavailable", None
+        assert "Binding unavailable" in await request("/cf bind Demo", "member")
+        choose_atc.return_value = None
+        assert "未找到" in await request("/atc prob abc", "member")
+        assert draw.await_count == 3
+
+
 async def main():
     separator = sys.argv[1]
     with tempfile.TemporaryDirectory(prefix="obot-profiles-") as temporary:
@@ -228,6 +274,7 @@ async def main():
                     assert cpc.await_args.args[1:] == ("Alice", "school test")
                     assert "xcpc" in await request('/cpc team "school test"', "member")
                     assert cpc.await_args.kwargs["mode"] == "team"
+                await check_problem_codes(services, request)
                 assert services.telemetry.counts.get("failed", 0) == 0
                 print(json.dumps({"ok": True, "everyone": True, "aliases": True, "help": True}))
         finally:

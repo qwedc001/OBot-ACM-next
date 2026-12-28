@@ -8,12 +8,10 @@ from nonebot.plugin import PluginMetadata
 
 from framework.catalog import CommandDirectory, CommandSpec, catalog
 from framework.clients.atcoder import CONTEST_TYPES
-from framework.clients.reply import DeliveryFailed, UnsupportedContent
+from framework.integration.card_replies import can_draw, send_cards, send_link
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
-from framework.messages import Image
 from framework.responses import text_chunks
-from framework.services.cards import CardReply
 
 __plugin_meta__ = PluginMetadata(
     name="趣味工具",
@@ -173,17 +171,31 @@ async def rand_word(services: BotServices, reply: Reply) -> None:
 
 @rand.assign("cf")
 async def rand_cf(
-    services: BotServices, reply: Reply, tag: str, rating: str | None = None, newer: str | None = None
+    bot: Bot,
+    context: CommandContext,
+    services: BotServices,
+    reply: Reply,
+    tag: str,
+    rating: str | None = None,
+    newer: str | None = None,
 ) -> None:
-    _, message, _ = await services.cf_problem.pick_problem(
+    _, message, problem = await services.cf_problem.pick_problem(
         tag=tag, rating_range=rating, newer_only=newer is not None
     )
-    await reply.finish(message)
+    await send_link(bot, context, services, reply, message, problem.get("url") if problem else None)
 
 
 @rand.assign("atc")
-async def rand_atc(services: BotServices, reply: Reply, contest_type: str, diff: str | None = None) -> None:
-    await reply.finish(await services.atcoder_problem.pick(contest_type, diff, require_type=True))
+async def rand_atc(
+    bot: Bot,
+    context: CommandContext,
+    services: BotServices,
+    reply: Reply,
+    contest_type: str,
+    diff: str | None = None,
+) -> None:
+    text, url = await services.atcoder_problem.pick_link(contest_type, diff, require_type=True)
+    await send_link(bot, context, services, reply, text, url)
 
 
 def fixed_reply(name: str, alias: str, response: str) -> None:
@@ -223,28 +235,6 @@ cook = tool(
     usage="/cook [菜名] [序号]",
     examples=("/cook", "/做菜 鸡蛋 2"),
 )
-
-
-async def send_cards(reply, result: CardReply):
-    if result.pages:
-        try:
-            await reply.send(result.pages[0])
-        except DeliveryFailed as error:
-            if not error.definitely_unsent:
-                raise
-        except UnsupportedContent:
-            pass
-        else:
-            for page in result.pages[1:]:
-                await reply.send(page)
-            await reply.finish()
-    for chunk in text_chunks(result.text):
-        await reply.send(chunk)
-    await reply.finish()
-
-
-def can_draw(bot, reply):
-    return reply.supports(bot.adapter.get_name(), Image)
 
 
 @color.assign("$main")

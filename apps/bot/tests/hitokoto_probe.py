@@ -72,7 +72,12 @@ async def check_fun(services, request, separator, root):
     assert "去试试吧" in await request("/答案之书 shall we try", "private")
 
     with (
-        patch.object(services.cf_problem, "pick_problem", AsyncMock(return_value=(True, "CF题", {}))) as cf,
+        patch.object(services.clients.renderer, "render_pages", AsyncMock(side_effect=ImportError)) as draw,
+        patch.object(
+            services.cf_problem,
+            "pick_problem",
+            AsyncMock(return_value=(True, "CF题", {"url": "https://example.org/problem"})),
+        ) as cf,
         patch.object(
             services.clients.atcoder,
             "pick_problem",
@@ -91,10 +96,12 @@ async def check_fun(services, request, separator, root):
         ):
             assert "CF题" in await request(f'/rand cf "{tag}"{args}', "private")
             cf.assert_awaited_with(tag=tag, rating_range=rating, newer_only=newer)
+            assert draw.await_args.args[2] == {"text": "https://example.org/problem"}
         for kind, diff in (("abc", None), ("common", "800"), ("ahc", "800-1200"), ("sp", "-800--500")):
             result = await request(f"/rand atc {kind} {diff or ''}", "member")
             assert "B. Test" in result and "未评定" in result
             atc.assert_awaited_with(kind, diff)
+            assert draw.await_args.args[2] == {"text": "https://example.com"}
         for kind in ("abc", "arc", "agc", "ahc", "common", "sp", "all"):
             assert "B. Test" in await request(f"/rand atc 900 {kind.upper()}", "private")
             atc.assert_awaited_with(kind, "900")
@@ -126,15 +133,15 @@ async def check_fun(services, request, separator, root):
         ):
             result = await request("/" + invalid, "private")
             assert "指令匹配失败" in result, (invalid, result)
-        assert cf.await_count == 4 and atc.await_count == 11
+        assert cf.await_count == 4 and atc.await_count == 11 and draw.await_count == 15
 
 
 async def check_card_delivery(services, request):
     from framework.clients.reply import DeliveryFailed
+    from framework.integration.card_replies import send_cards
     from framework.messages import Image, Message
     from framework.services.cards import CardReply
     from patches.qq_upload import install_upload
-    from plugins.fun import send_cards
 
     install_upload()
     renderer = services.clients.renderer

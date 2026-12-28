@@ -9,6 +9,7 @@ from nonebot.plugin import PluginMetadata
 from framework.catalog import CommandSpec, catalog
 from framework.clients.atcoder import CONTEST_TYPES
 from framework.clients.reply import DeliveryFailed, UnsupportedContent
+from framework.integration.card_replies import send_link
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
 from framework.messages import Image, Message, Text
@@ -176,15 +177,16 @@ async def handle_codeforces_user(
 
 @cf.assign("bind")
 async def handle_codeforces_bind(
-    context: CommandContext, services: BotServices, reply: Reply, handle: str | None = None
+    bot: Bot, context: CommandContext, services: BotServices, reply: Reply, handle: str | None = None
 ):
     if handle:
-        success, msg, _ = await services.cf_binding.start_binding(context, handle)
-    else:
-        success, msg = await services.cf_binding.confirm_binding(context)
-        if success:
-            ptt, history = await services.cf_duel.get_user_ptt(context.actor.id)
-            msg += f"\n潜力值：{ptt} · 对战数：{len(history)}"
+        _, msg, info = await services.cf_binding.start_binding(context, handle)
+        await send_link(bot, context, services, reply, msg, info["url"] if info else None)
+        return
+    success, msg = await services.cf_binding.confirm_binding(context)
+    if success:
+        ptt, history = await services.cf_duel.get_user_ptt(context.actor.id)
+        msg += f"\n潜力值：{ptt} · 对战数：{len(history)}"
     await reply.finish(msg)
 
 
@@ -196,6 +198,7 @@ async def handle_codeforces_unbind(context: CommandContext, services: BotService
 
 @cf.assign("prob")
 async def handle_codeforces_prob(
+    bot: Bot,
     context: CommandContext,
     services: BotServices,
     reply: Reply,
@@ -207,8 +210,8 @@ async def handle_codeforces_prob(
         tag, rating, newer = problem_filters(arg1, arg2, arg3)
     except ValueError as error:
         await reply.finish(str(error))
-    _, msg, _ = await services.cf_problem.pick_problem(tag=tag, rating_range=rating, newer_only=newer)
-    await reply.finish(msg)
+    _, msg, problem = await services.cf_problem.pick_problem(tag=tag, rating_range=rating, newer_only=newer)
+    await send_link(bot, context, services, reply, msg, problem.get("url") if problem else None)
 
 
 def problem_filters(*values):
@@ -320,13 +323,15 @@ async def handle_atcoder_user(
 
 @atc.assign("prob")
 async def handle_atcoder_prob(
+    bot: Bot,
     context: CommandContext,
     services: BotServices,
     reply: Reply,
     contest_type: str | None = None,
     diff: str | None = None,
 ):
-    await reply.finish(await services.atcoder_problem.pick(contest_type, diff))
+    text, url = await services.atcoder_problem.pick_link(contest_type, diff)
+    await send_link(bot, context, services, reply, text, url)
 
 
 @nk.assign("user")
