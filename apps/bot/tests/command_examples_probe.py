@@ -194,6 +194,18 @@ async def verify(root):
             await dispatch(text, None, user="operator", role="member", ordinary=True)
         for text in ("/git pull extra", "/update restore extra", "/board unbind", "/审核来只 extra"):
             await dispatch(text, None, user="operator", error="指令匹配失败")
+        # A required or optional value is allowed to look like an action.
+        # A second pass over raw words could run the opposite operation.
+        assert await dispatch("/board push on off", "cp.board") == (
+            "cp.board",
+            "handle_board_push_on",
+            {"name": "off"},
+        )
+        assert await dispatch("/update test restore", "git.update", user="operator") == (
+            "git.update",
+            "handle_update_test",
+            {"branch": "restore"},
+        )
         await dispatch("!!评论来只PrivateText", None, error="指令匹配失败 !!评论来只")
         assert "PrivateText" not in send.await_args.args[0]
         services.clients.reply.send_to.assert_not_awaited()

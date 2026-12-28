@@ -17,9 +17,11 @@
 ## 目录与常用参数
 
 - 帮助目录有 `cp`、`fun`、`fun.mc`、`fun.pickone`、`game`、`game.rhythm`、`info`、`maintenance`、`media`。例如 `/help text game.rhythm`。旧拼写 `/help maintainence` 仍可查询 `/help maintenance`，目录本身不能作为动作执行。
-- AtCoder 的比赛类型有 `common`、`abc`、`arc`、`agc`、`ahc`、`sp`、`all`，例如 `/atc prob abc 800` 或 `/rand atc abc 800`。
+- AtCoder 的比赛类型有 `common`、`abc`、`arc`、`agc`、`ahc`、`sp`、`all`，推荐先写比赛类型，例如 `/atc prob abc 900` 或 `/rand atc abc 900`。同时提供比赛类型和难度时，迁移版也接受旧顺序 `/atc prob 900 abc` 和 `/rand atc 900 abc`。
+- `/color` 和 `/rand color` 默认使用中国传统色。`zh` 也可以写成 `cn`、`chi`、`chinese`、`chinese-traditional`、`中`、`中国`、`中国传统`、`中国色`、`中国传统色`、`中国传统颜色`。`jp` 也可以写成 `ja`、`japanese`、`rb`、`nippon`、`nippon-traditional`、`日`、`日本`、`日本传统`、`日本色`、`日本传统色`、`日本传统颜色`。色系名忽略英文大小写，连字符可写成下划线。
 - 评测结果用 `AC`、`WA`、`TLE`、`MLE`、`OLE`、`RE`、`CE`、`SE`、`FE`、`HKD`，也可用英文全称。旧写法 `RJ` 对应 `WA`，`TE`、`ME`、`OE` 对应各自的超限结果，`HK` 和 `HC` 对应 `HKD`。
 - `/比赛推送` 由超管管理当前会话的今日比赛订阅，`/board push` 按榜单管理权限操作。二者分开配置。
+- **动作后按参数位置解释。** `/board push on off` 表示给名为 `off` 的配置开启推送。需要关闭请用 `/board push off [配置名]`。同样，`/update test restore` 会请求测试名为 `restore` 的分支。恢复备份请单独执行 `/update restore`。
 
 ## 不再直接执行的旧操作
 
