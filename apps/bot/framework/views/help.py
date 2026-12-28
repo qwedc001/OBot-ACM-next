@@ -28,7 +28,7 @@ class HelpPixieBackend:
         for group in model["groups"]:
             helps = []
             for command in group["commands"]:
-                prefix = "" if command["mode"] == "keyword" else "/"
+                prefix = "" if command["mode"] == "keyword" else command.get("prefix", "/")
                 description = [command["summary"]]
                 if command["aliases"]:
                     description.append("别名：" + "、".join(prefix + a for a in command["aliases"]))

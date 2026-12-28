@@ -162,7 +162,7 @@ async def test_empty_visible_catalog_does_not_expose_registered_directories():
 
 
 @pytest.mark.parametrize("separator", [".", ":"])
-async def test_example_alias_changes_examples_only_and_preserves_arguments(separator):
+async def test_preferred_alias_drives_chat_usage_and_preserves_arguments(separator):
     catalog = CommandCatalog()
     catalog.configure_separator(separator)
     spec = ping_spec(
@@ -174,7 +174,7 @@ async def test_example_alias_changes_examples_only_and_preserves_arguments(separ
     catalog.register(spec)
     detail = await catalog.help_text(access(), "ping")
     assert f"/{spec.qualified_name(separator)} —" in detail
-    assert f"用法：/{spec.qualified_name(separator)} [文字]" in detail
+    assert "用法：/检查 [文字]" in detail
     assert "示例：/检查 中文 /maintenance.ping；/检查 other；/检查 中文" in detail
     description = spec.to_dict(separator)
     assert description["name"] == f"maintenance{separator}ping"

@@ -31,6 +31,10 @@ class CommandSpec:
     example_alias: str | None = None
     menu_label: str | None = None
     scene_permissions: tuple[tuple[SceneKind, Role], ...] = ()
+    # Filled by the registration template, also used by discovery and help.
+    compact_aliases: tuple[str, ...] = ()
+    alias_arguments: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    priority: int = 1
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z][a-z0-9_.-]*", self.id):
@@ -53,6 +57,11 @@ class CommandSpec:
             raise ValueError("Command names cannot contain whitespace or a leading slash")
         if len({name.casefold() for name in names}) != len(names):
             raise ValueError("Duplicate command alias")
+        if not set(self.compact_aliases) <= set(self.aliases):
+            raise ValueError("Compact aliases must be declared in the command spec")
+        shortcuts = dict(self.alias_arguments)
+        if not shortcuts.keys() <= set(self.aliases) or self.example_alias in shortcuts:
+            raise ValueError("A shortcut must be a declared alias other than the recommended name")
         if self.example_alias is not None and self.example_alias not in self.aliases:
             raise ValueError("Example alias must be a registered command alias")
         if self.menu_label is not None and not self.menu_label.strip():
@@ -72,8 +81,11 @@ class CommandSpec:
     def invocation_names(self, separator: str = ".") -> tuple[str, ...]:
         return (self.qualified_name(separator), *self.aliases)
 
+    def preferred_name(self, separator: str = ".") -> str:
+        return self.example_alias or self.qualified_name(separator)
+
     def expand_example(self, text: str, separator: str = ".") -> str:
-        return self._format_invocation(text, self.example_alias or self.qualified_name(separator), separator)
+        return self._format_invocation(text, self.preferred_name(separator), separator)
 
     def _format_invocation(self, text: str, name: str, separator: str) -> str:
         start = "" if self.mode == MatchMode.KEYWORD else "/"
@@ -85,16 +97,39 @@ class CommandSpec:
             if text[: len(invocation)].casefold() == invocation.casefold():
                 tail = text[len(invocation) :]
                 if self.mode == MatchMode.PREFIX or not tail or tail[0].isspace():
-                    return start + name + tail
+                    fixed = dict(self.alias_arguments).get(source, ())
+                    return start + " ".join((name, *fixed)) + tail
         return text
 
-    def display_usage(self, separator: str = ".") -> str:
-        start = "" if self.mode == MatchMode.KEYWORD else "/"
-        return (
-            self._format_invocation(self.usage, self.qualified_name(separator), separator)
-            if self.usage
-            else start + self.qualified_name(separator)
-        )
+    def display_usage(self, separator: str = ".", *, preferred: bool = False, prefix: str = "/") -> str:
+        name = self.preferred_name(separator) if preferred else self.qualified_name(separator)
+        start = "" if self.mode == MatchMode.KEYWORD else prefix
+        if not self.usage:
+            return start + name
+
+        # Each line is a declaration. Keep literal argument text and URLs intact.
+        def format_line(line: str) -> str:
+            formatted = self._format_invocation(line, name, separator)
+            if self.mode != MatchMode.KEYWORD and formatted.startswith("/"):
+                return prefix + formatted[1:]
+            return formatted
+
+        return "".join(format_line(line) for line in re.split(r"([；\n])", self.usage))
+
+    def help_item(self, separator: str, prefix: str) -> dict:
+        item = self.to_dict(separator)
+        item["prefix"] = "" if self.mode == MatchMode.KEYWORD else prefix
+        item["usage"] = self.display_usage(separator, preferred=True, prefix=prefix)
+        if self.mode != MatchMode.KEYWORD:
+            item["examples"] = [prefix + example.removeprefix("/") for example in item["examples"]]
+        shortcuts = dict(self.alias_arguments)
+        item["aliases"] = [
+            f"{alias} → {prefix}{self.preferred_name(separator)} {' '.join(shortcuts[alias])}"
+            if alias in shortcuts
+            else alias
+            for alias in self.aliases
+        ]
+        return item
 
     def to_dict(self, separator: str = ".") -> dict:
         return {
@@ -141,6 +176,20 @@ class CommandCatalog:
         self._directories: dict[tuple[str, ...], CommandDirectory] = {}
         self._frozen = False
         self.separator = "."
+        self.starts = ("/",)
+
+    def configure_starts(self, starts: set[str]) -> None:
+        if self._frozen:
+            raise RuntimeError("Command catalog is frozen")
+        self.starts = tuple(sorted(starts, key=lambda key: (-len(key), key)))
+
+    @property
+    def prefix(self) -> str:
+        return "/" if "/" in self.starts else next(iter(self.starts), "")
+
+    def match_prefix(self, text: str) -> str:
+        text = text.lstrip()
+        return next((prefix for prefix in self.starts if text.startswith(prefix)), self.prefix)
 
     def configure_separator(self, separator: str) -> None:
         if self._frozen or self._commands or self._directories:
@@ -180,6 +229,12 @@ class CommandCatalog:
                         prefix = (
                             spec.mode == MatchMode.PREFIX and prior.casefold().startswith(name.casefold())
                         ) or (other.mode == MatchMode.PREFIX and name.casefold().startswith(prior.casefold()))
+                        # Distinct compact matchers may overlap only when the
+                        # more specific command will block the shorter one first.
+                        if name in spec.compact_aliases and prior.casefold().startswith(name.casefold()):
+                            prefix |= other.priority >= spec.priority
+                        if prior in other.compact_aliases and name.casefold().startswith(prior.casefold()):
+                            prefix |= spec.priority >= other.priority
                         if same or prefix:
                             raise ValueError(f"Conflicting command alias: {name}")
         self._validate_tree((*self.commands, spec), tuple(self._directories.values()))
@@ -233,7 +288,9 @@ class CommandCatalog:
         # Help is an exhaustive list of executable commands. Hidden metadata
         # still affects discovery consumers, but never substitutes for policy.
         commands = await self.visible(check, include_hidden=True)
-        query = query.strip().lstrip("/").casefold()
+        query = query.strip()
+        start = next((prefix for prefix in self.starts if prefix and query.startswith(prefix)), "/")
+        query = query.removeprefix(start).casefold()
         path = tuple(query.split(self.separator)) if query else ()
         for length in range(1, len(path) + 1):
             for directory in self._directories.values():
@@ -260,7 +317,7 @@ class CommandCatalog:
         grouped: dict[tuple[str, ...], list[dict]] = {}
         for spec in selected:
             parent = tuple(part.casefold() for part in spec.path[:-1])
-            grouped.setdefault(parent, []).append(spec.to_dict(self.separator))
+            grouped.setdefault(parent, []).append(spec.help_item(self.separator, self.prefix))
         descriptions = {tuple(item["path"]): item["summary"] for item in directories}
         return {
             "title": "Lowlight 帮助手册"
@@ -271,6 +328,7 @@ class CommandCatalog:
                 else self.separator.join(path)
             ),
             "separator": self.separator,
+            "prefix": self.prefix,
             "count": len(selected),
             "found": is_directory or bool(selected),
             "groups": [
@@ -293,9 +351,10 @@ class CommandCatalog:
             return "没有找到当前场景可用的目录或指令。"
         if not model["count"]:
             return "当前场景没有可用指令。"
+        prefix = model.get("prefix", "/")
         sections = [
             model["title"],
-            f"当前可用 {model['count']} 条指令。使用 /help 模块名 或 /help 指令 查看详情，/help text 查看文字。",
+            f"当前可用 {model['count']} 条指令。使用 {prefix}help 模块名 或 {prefix}help 指令 查看详情，{prefix}help text 查看文字。",
             "参数：<必填>，[可选]，a|b 表示任选其一",
         ]
         for group in model["groups"]:
@@ -304,11 +363,11 @@ class CommandCatalog:
         return "\n\n".join(sections)
 
     def command_help(self, spec: CommandSpec) -> str:
-        return self.command_description(spec.to_dict(self.separator))
+        return self.command_description(spec.help_item(self.separator, self.prefix))
 
     @staticmethod
     def command_description(spec: dict) -> str:
-        start = "" if spec["mode"] == MatchMode.KEYWORD else "/"
+        start = "" if spec["mode"] == MatchMode.KEYWORD else spec.get("prefix", "/")
         return "\n".join(
             filter(
                 None,

@@ -1,6 +1,9 @@
 """Register help metadata and return a native NoneBot matcher."""
 
-from nonebot import get_driver, on_command, on_fullmatch
+import re
+from dataclasses import replace
+
+from nonebot import on_command, on_fullmatch
 from nonebot.adapters import Bot, Event
 from nonebot.matcher import Matcher
 from nonebot.rule import Rule, to_me
@@ -17,6 +20,7 @@ async def supported_message(bot: Bot, event: Event) -> bool:
 
 def command(spec: CommandSpec, **kwargs) -> type[Matcher]:
     """Register help once and return a native matcher with unchanged options."""
+    spec = replace(spec, priority=kwargs.get("priority", 1))
     catalog.register(spec)
     kwargs["rule"] = Rule(supported_message) & to_me() & kwargs.get("rule")
     kwargs["state"] = {**(kwargs.get("state") or {}), _SPEC: spec}
@@ -29,7 +33,7 @@ def command(spec: CommandSpec, **kwargs) -> type[Matcher]:
     return matcher
 
 
-def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs):
+def template_command(spec: CommandSpec, *patterns, compact_aliases=(), alias_arguments=None, **kwargs):
     """Use Alconna's declarative grammar, assignments and native injection."""
     from nonebot import require
 
@@ -42,8 +46,18 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs)
 
     if spec.mode != MatchMode.COMMAND:
         raise ValueError("Template commands require ordinary command mode")
-    if not set(compact_aliases) <= set(spec.aliases):
-        raise ValueError("Compact aliases must be declared in the command spec")
+    alias_arguments = alias_arguments or {}
+    spec = replace(
+        spec,
+        compact_aliases=tuple(compact_aliases),
+        alias_arguments=tuple((alias, tuple(args)) for alias, args in alias_arguments.items()),
+        priority=kwargs.get("priority", 1),
+    )
+    if not all(_NAME.fullmatch(part) for part in spec.path):
+        raise ValueError("Template command names require lowercase path segments")
+    paths = _action_paths(patterns)
+    if any(args not in paths for _, args in spec.alias_arguments):
+        raise ValueError("Shortcut must target a declared action")
     catalog.register(spec)
     namespace = Namespace(f"OBot_{spec.id}", disable_builtin_options={"help", "shortcut", "completion"})
     config.namespaces[namespace.name] = namespace
@@ -67,28 +81,46 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs)
     # Only opted-in shortcuts accept attached arguments; canonical commands and
     # English aliases retain word boundaries. Register longer aliases first.
     for alias in sorted(spec.aliases, key=len, reverse=True):
-        matcher.shortcut(alias, prefix=True, compact=alias in compact_aliases)
+        matcher.shortcut(
+            alias, prefix=True, compact=alias in compact_aliases, arguments=alias_arguments.get(alias)
+        )
 
     @matcher.handle()
     async def invalid_arguments(event: Event, result: CommandResult, reply: Reply):
         if not result.result.matched:
             text = event.get_plaintext()
             suggestion = suggest_subcommand(matcher.command(), result.result, text, spec, catalog.separator)
-            prefix = next(
-                (
-                    p
-                    for p in sorted(get_driver().config.command_start, key=len, reverse=True)
-                    if p and text.lstrip().startswith(p)
-                ),
-                "/",
-            )
+            prefix = catalog.match_prefix(text)
             await reply.finish(
                 command_failure(
                     text,
-                    usage=spec.expand_example(spec.display_usage(catalog.separator), catalog.separator),
+                    usage=spec.display_usage(catalog.separator, preferred=True, prefix=prefix),
                     suggestions=(suggestion,) if suggestion else (),
-                    help_command=f"{prefix}help {spec.example_alias or spec.qualified_name(catalog.separator)}",
+                    help_command=f"{prefix}help {spec.preferred_name(catalog.separator)}",
                 )
             )
 
     return matcher
+
+
+_NAME = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
+
+
+def _action_paths(patterns, parent=()) -> set[tuple[str, ...]]:
+    """Validate each sibling group before Alconna builds its alias index."""
+    from arclet.alconna import Subcommand
+
+    names, paths = set(), set()
+    for child in patterns:
+        if not isinstance(child, Subcommand):
+            continue
+        if not _NAME.fullmatch(child.name):
+            raise ValueError("Action names require lowercase path segments")
+        aliases = {name.casefold() for name in child.aliases}
+        if aliases & names:
+            raise ValueError(f"Conflicting action alias under {parent}: {aliases & names}")
+        names.update(aliases)
+        path = (*parent, child.name)
+        paths.add(path)
+        paths.update(_action_paths(child.options, path))
+    return paths
