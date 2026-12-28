@@ -413,3 +413,28 @@ def test_native_contest_commands():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"ok": true' in result.stdout
+
+
+def test_long_contests_fit_after_crossing_the_two_column_threshold(monkeypatch):
+    model = {
+        "title": "近日算法竞赛",
+        "now": NOW,
+        "items": [
+            asdict(replace(SAMPLE, key=f"cf:{i}", name="赛" * 180, supplement="注" * 128)) for i in range(23)
+        ],
+    }
+    renderer = CardRenderer()
+    rows = entries(renderer, model)
+    assert not prepare_list(renderer, model, rows[:5]).fits
+    assert prepare_list(renderer, model, rows[:6]).fits
+    expected = [prepare_list(renderer, model, chunk) for chunk in (rows[:8], rows[8:16], rows[16:])]
+    monkeypatch.setattr(renderer, "draw", lambda page: (page.width, page.height))
+    assert list(ContestBackend().pages(renderer, model)) == [(p.width, p.height) for p in expected]
+
+
+def test_contest_column_breaks_count_each_phase_separately():
+    from framework.views.contests import layout_breaks
+
+    rows = [SimpleNamespace(phase="running")] * 3 + [SimpleNamespace(phase="upcoming")] * 14
+    assert list(layout_breaks(rows)) == [9, 16]
+    assert list(layout_breaks(rows[5:])) == [6]

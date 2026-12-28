@@ -1,12 +1,14 @@
 article { background: #f2f2f2; color: #000; }
+.heading { gap: 18px; }
 .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px; }
 .category, .preview { position: relative; min-width: 0; overflow: hidden; border-radius: 32px; }
 .category { padding: 36px 40px 40px; }
 .category h3 { color: var(--ink); font-size: 44px; font-weight: 900; }
 .category .empty { opacity: .46; }
-.category p { margin-top: 18px; color: #00000096; font-size: 22px; font-weight: 700; line-height: 1.36; }
-.quantity { position: absolute; right: 16px; top: 0; font-size: 150px; line-height: 1; color: var(--ink);
-            font-weight: 900; opacity: .06; white-space: nowrap; }
+.category .empty + p { color: #00000060; }
+.category p { margin-top: 18px; color: #00000096; font-size: 22px; font-weight: 700; line-height: 39px; }
+.quantity { position: absolute; right: 16px; top: 0; font-size: 180px; line-height: 1; color: var(--ink);
+            font-weight: 900; opacity: .04; white-space: nowrap; }
 .track { position: absolute; bottom: 0; left: 0; right: 0; height: 12px;
          background: color-mix(in srgb, var(--tint) 16%, transparent); }
 .fill { background: var(--ink); opacity: .91; min-width: 8px; height: 12px; }

@@ -1,9 +1,11 @@
 <div class="command">
   <div class="command-title">
-    <div class="usage">
+    <div class="usages">
+      {% for parts in usages %}<div class="usage">
       {% for text, kind in parts %}
         {% for option in text.split('|') %}<span class="{{ kind }}">{{ option }}{% if not loop.last %}|{% endif %}</span>{% endfor %}
       {% endfor %}
+      </div>{% endfor %}
     </div>
     {% if permission %}<span class="permission">{{ permission }}</span>{% endif %}
   </div>

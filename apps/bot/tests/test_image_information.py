@@ -99,3 +99,30 @@ def test_help_long_enum_wraps_between_choices_without_losing_separators():
     block = html.fromstring(command_block(command))
     assert block.xpath("//span[@class='param required']/text()") == ["a|", "b"]
     assert block.xpath("//span[@class='param optional']/text()") == ["x|", "y"]
+
+
+def test_command_usage_keeps_newlines_and_nested_parameter_ownership():
+    command = layout_model((1,))["groups"][0]["commands"][0]
+    command["usage"] = (
+        "/cf contest\n/cf bind <账号>；/cf rank [人数 [配置名]] 或 /cf duel <invite|accept> [对手]"
+    )
+    block = html.fromstring(command_block(command))
+    rows = block.xpath("//div[@class='usage']")
+    assert [row[0].text for row in rows] == ["/cf contest", "/cf bind", "/cf rank", "/cf duel"]
+    assert rows[1].xpath("./span[@class='param required']/text()") == ["账号"]
+    assert rows[2].xpath("./span[@class='param optional']/text()") == ["人数", "配置名"]
+    assert rows[3].xpath("./span[@class='param required']/text()") == ["invite|", "accept"]
+    assert rows[3].xpath("./span[@class='param optional']/text()") == ["对手"]
+    assert "[" not in block.text_content() and "]" not in block.text_content()
+
+
+def test_single_command_has_its_own_canvas_and_rows_grow_with_usage():
+    model = layout_model((1,))
+    command = model["groups"][0]["commands"][0]
+    renderer = CardRenderer()
+    command["usage"] = "/cf contest"
+    short = next(HelpBackend().pages(renderer, model))
+    command["usage"] = "\n".join(f"/cf option{i} <账号>" for i in range(14))
+    tall = next(HelpBackend().pages(renderer, model))
+    assert short.width == tall.width == 1172
+    assert tall.height > short.height + 13 * 60

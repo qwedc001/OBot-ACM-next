@@ -28,6 +28,6 @@
   </section>
   {% endif %}
   {% for title, lines in sections %}
-  <section class="detail"><h2>{{ title }}</h2>{% for line in lines %}<p>{{ line }}</p>{% endfor %}</section>
+  <section class="detail"><span class="detail-marker"></span><h2>{{ title }}</h2>{% for line in lines %}<p>{{ line }}</p>{% endfor %}</section>
   {% endfor %}
 </div>

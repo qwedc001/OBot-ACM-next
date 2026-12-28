@@ -72,6 +72,19 @@ def help_model():
 
 def cases():
     yield "help", HelpBackend(), help_model(), ["指令帮助", "选填", "群管", "别名：/来只"]
+    single = help_model()["groups"][2]
+    single["commands"] = single["commands"][:1]
+    single["commands"][0].update(
+        usage="/cf contest\n/cf bind <账号>\n/cf rand [难度 [标签]]\n/cf duel <invite|accept|decline> [对手]\n/cf unbind\n/cf user [账号]",
+        summary="查看比赛、绑定账号、选题与对战",
+        examples=["/cf bind Example"],
+    )
+    yield (
+        "help-single",
+        HelpBackend(),
+        dict(groups=[single], count=1),
+        ["/cf contest", "/cf bind", "难度", "标签", "/cf duel", "/cf unbind", "/cf user"],
+    )
     now = 1761497000
     contests = [
         asdict(

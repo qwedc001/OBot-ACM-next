@@ -2,7 +2,21 @@
 
 from ..rendering.limits import MAX_EDGE, MAX_PIXELS, fits
 
-__all__ = ["MAX_EDGE", "MAX_PIXELS", "fits", "split_columns"]
+__all__ = ["MAX_EDGE", "MAX_PIXELS", "CardLayout", "fits", "split_columns"]
+
+
+class CardLayout:
+    """Ocean's dimensions, shared by the measured columns and the template."""
+
+    margin = 32
+    side = 96
+    column = 916
+    column_gap = 192
+    section_gap = 108
+
+    @classmethod
+    def width(cls, count):
+        return 2 * (cls.margin + cls.side) + count * cls.column + (count - 1) * cls.column_gap
 
 
 def split_columns(items, count, height, gap=0):

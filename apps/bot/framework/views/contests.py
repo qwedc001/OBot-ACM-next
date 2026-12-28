@@ -5,7 +5,7 @@ from datetime import datetime
 
 from ..contests import PHASES, TIMEZONE, Contest, format_duration
 from .contest_detail import contest_detail, elapsed
-from .layout import split_columns
+from .layout import CardLayout, split_columns
 from .sections import heading, icon
 from .takumi import TakumiBackend, view
 
@@ -16,6 +16,7 @@ LABELS = {
     "ended": ("Ended", "ENDED 已结束"),
 }
 STYLE = "contests/list.css"
+COLUMN_BREAKS = (6, 13)
 
 
 @dataclass(frozen=True)
@@ -75,16 +76,32 @@ def entries(renderer, model):
         for phase, group in grouped.items()
         for i, contest in enumerate(group, 1)
     ]
-    heights = renderer.measure_blocks([item[2] for item in rows], width=916, stylesheet=STYLE)
+    heights = renderer.measure_blocks([item[2] for item in rows], width=CardLayout.column, stylesheet=STYLE)
     return [Entry(*row, height) for row, height in zip(rows, heights, strict=True)]
+
+
+def layout_breaks(rows):
+    """A new phase may begin mid-page, so count its entries independently."""
+    counts = dict.fromkeys(PHASES, 0)
+    longest = 0
+    for size, row in enumerate(rows, 1):
+        counts[row.phase] += 1
+        if counts[row.phase] > longest:
+            longest = counts[row.phase]
+            if longest in COLUMN_BREAKS:
+                yield size
 
 
 def prepare_list(renderer, model, rows):
     groups = {phase: [row for row in rows if row.phase == phase] for phase in PHASES}
     longest = max(map(len, groups.values()))
-    count = 3 if longest > 12 else 2 if longest > 5 else 1
+    count = 1 + sum(longest >= size for size in COLUMN_BREAKS)
     sections = [
-        (icon(LABELS[phase][0], 56), LABELS[phase][1], split_columns(group, count, lambda r: r.height, 108))
+        (
+            icon(LABELS[phase][0], 50),
+            LABELS[phase][1],
+            split_columns(group, count, lambda r: r.height, CardLayout.section_gap),
+        )
         for phase, group in groups.items()
         if group
     ]
@@ -96,7 +113,7 @@ def prepare_list(renderer, model, rows):
     return renderer.prepare(
         body,
         title=heading("Contest", model["title"], "Recent Competitive Programming Competitions"),
-        width=256 + count * 916 + (count - 1) * 192,
+        width=CardLayout.width(count),
         tips=TIPS,
         stylesheet=STYLE,
     )
@@ -111,4 +128,6 @@ class ContestBackend(TakumiBackend):
         if not rows:
             yield renderer.draw(prepare_list(renderer, model, []))
             return
-        yield from renderer.flow(rows, lambda chunk: prepare_list(renderer, model, chunk))
+        yield from renderer.flow(
+            rows, lambda chunk: prepare_list(renderer, model, chunk), layout_breaks=layout_breaks
+        )

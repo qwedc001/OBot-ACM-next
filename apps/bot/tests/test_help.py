@@ -262,11 +262,11 @@ def layout_model(counts):
 
 
 @pytest.mark.parametrize("counts", [(4,), (2, 1), (2, 1, 1), (1,) * 7, (0, 1, 0)])
-def test_help_uses_original_four_column_canvas_and_keeps_all_categories(counts):
+def test_help_uses_narrow_canvas_only_for_one_command_and_keeps_all_categories(counts):
     model = layout_model(counts)
     renderer = CardRenderer()
     options, pages = HelpBackend().layout(renderer, model)
-    assert options["width"] == 4496
+    assert options["width"] == (1172 if sum(counts) == 1 else 4496)
     assert flatten_ids(pages) == [command["id"] for group in model["groups"] for command in group["commands"]]
     assert not HelpBackend().layout(renderer, layout_model((0, 0)))[1]
 

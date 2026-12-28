@@ -4,16 +4,17 @@ body {
 }
 
 h1, .group-label, .param { color: var(--accent); }
-.group-title { display: flex; gap: 24px; align-items: center; }
+.group-title { display: flex; gap: 16px; align-items: center; }
 .group-label, .permission { border-radius: 60px; color: var(--accent); background: var(--wash); font-weight: 900; }
-.group-label { padding: 9px 34px; font-size: 36px; max-width: 916px; }
-.rule { height: 3px; background: var(--accent); opacity: .39; flex: 1; }
-.column { gap: 136px; }
-.commands { margin-top: 48px; display: flex; flex-direction: column; gap: 64px; }
+.group-label { padding: 9px 34px; font-size: 36px; max-width: 100%; }
+.rule { height: 2px; background: var(--accent); opacity: .39; flex: 1; }
+.commands, .usages { display: flex; flex-direction: column; min-width: 0; }
 .command-title { display: flex; align-items: flex-start; gap: 28px; }
-.permission { margin-left: auto; flex: none; font-size: 26px; font-weight: 700; padding: 12px 34px; }
+.permission { margin-left: auto; flex: none; font-size: 26px; font-weight: 700; padding: 12px 34px;
+              color: #ffdeaa; background: #ffdeaa2c; margin-top: 5px; }
+.usages { gap: 16px; flex: 1; }
 .usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; min-width: 0; }
 .usage span { font-size: 52px; font-weight: 900; max-width: 100%; min-width: 0; }
 .usage .param { font-size: 40px; padding: 0 8px; border-bottom: 4px solid var(--accent); }
 .usage .optional { border-bottom-style: dashed; }
-.description { font-size: 28px; line-height: 1.36; color: #ffffffc0; margin-top: 12px; }
+.description { font-size: 28px; font-weight: 700; line-height: 50px; color: #ffffffe4; margin-top: 16px; }

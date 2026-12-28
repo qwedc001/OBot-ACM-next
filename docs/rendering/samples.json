@@ -1,7 +1,7 @@
 {
   "help": {
     "width": 4496,
-    "height": 1479,
+    "height": 1561,
     "text": [
       "指令帮助",
       "选填",
@@ -9,9 +9,22 @@
       "别名：/来只"
     ]
   },
+  "help-single": {
+    "width": 1172,
+    "height": 1786,
+    "text": [
+      "/cf contest",
+      "/cf bind",
+      "难度",
+      "标签",
+      "/cf duel",
+      "/cf unbind",
+      "/cf user"
+    ]
+  },
   "contests": {
     "width": 2280,
-    "height": 2643,
+    "height": 2718,
     "text": [
       "50% ET",
       "0% ET",
@@ -21,7 +34,7 @@
   },
   "detail": {
     "width": 1472,
-    "height": 949,
+    "height": 1049,
     "text": [
       "北京时间",
       "2025/10/26",
@@ -31,7 +44,7 @@
   },
   "cf": {
     "width": 1472,
-    "height": 1808,
+    "height": 1982,
     "text": [
       "Sample",
       "2140",
@@ -40,7 +53,7 @@
   },
   "atc": {
     "width": 1472,
-    "height": 1808,
+    "height": 1982,
     "text": [
       "Sample",
       "1700",
@@ -49,7 +62,7 @@
   },
   "nk": {
     "width": 1472,
-    "height": 1808,
+    "height": 1982,
     "text": [
       "程序设计训练队",
       "1550",
@@ -58,7 +71,7 @@
   },
   "xcpc-student": {
     "width": 1472,
-    "height": 1751,
+    "height": 1920,
     "text": [
       "示例选手",
       "2034",
@@ -67,7 +80,7 @@
   },
   "xcpc-school": {
     "width": 1472,
-    "height": 1751,
+    "height": 1920,
     "text": [
       "示例高校",
       "2350",
@@ -76,7 +89,7 @@
   },
   "pickone": {
     "width": 3392,
-    "height": 1597,
+    "height": 1651,
     "text": [
       "表情包图鉴",
       "小熊猫",
@@ -85,7 +98,7 @@
   },
   "preview": {
     "width": 3392,
-    "height": 2316,
+    "height": 2343,
     "text": [
       "小熊猫",
       "a23bc0007",

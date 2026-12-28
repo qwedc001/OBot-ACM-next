@@ -79,6 +79,9 @@ class ProfileBackend(TakumiBackend):
             )
         palette = Gradient(accent, ("#FCFCFC", accent))
         rating = str(rating) if rating is not None else "Unrated"
+        rank_size = renderer.fit_size([rank], 608, 40, 28)
+        pill_width = renderer.text_width(rank, rank_size) + 56
+        rating_width = max(256, 1216 - 2 * 64 - pill_width - 72)
         metrics = [(clean(label, 32), clean(value, 60)) for label, value in model["metrics"][:8]]
         columns = max(1, len(metrics)) if len(metrics) <= 4 else (3 if len(metrics) % 3 == 0 else 4)
         metric_width = (1216 - 32 * (columns - 1)) // columns - 80
@@ -103,7 +106,7 @@ class ProfileBackend(TakumiBackend):
             columns=columns,
             sections=sections,
             metric_size=renderer.fit_size((value for _, value in metrics), metric_width, 56, 40),
-            rating_size=renderer.fit_size([rating], 520, 168, 108),
-            rank_size=renderer.fit_size([rank], 510, 40, 28),
+            rating_size=renderer.fit_size([rating], rating_width, 168, 108),
+            rank_size=rank_size,
         )
         yield renderer.card(body, width=1472, gradient=palette, stylesheet=STYLE)

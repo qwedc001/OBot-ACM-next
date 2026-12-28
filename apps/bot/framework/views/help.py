@@ -3,17 +3,19 @@
 import re
 from dataclasses import dataclass, replace
 
-from .layout import MAX_EDGE, MAX_PIXELS, split_columns
+from .layout import MAX_EDGE, MAX_PIXELS, CardLayout, split_columns
 from .sections import heading
 from .takumi import TakumiBackend, view
 
 COLUMNS = 4
-WIDTH = 4496
+WIDTH = CardLayout.width(COLUMNS)
 MAX_HEIGHT = min(MAX_EDGE, MAX_PIXELS // WIDTH)
 CATEGORY_GAP = 136
 ITEM_GAP = 64
+HEADER_GAP = 48
 TIPS = "实线参数必填，虚线参数选填"
-PARAM = re.compile(r"(<[^<>\n]+>|\[[^\[\]\n]+\])")
+USAGE_BREAK = re.compile(r"[\r\n]+|(?:[；;]|或)\s*(?=/)|\s+(?=/[\w.]+(?:\s|$))")
+PARAM = {"<": "param required", "[": "param optional"}
 STYLE = "help/book.css"
 
 
@@ -34,19 +36,22 @@ class Category:
 
 
 def usage_parts(usage):
+    """Keep enclosing parameter types across nested groups like [人数 [配置名]]."""
     parts = []
-    for token in PARAM.split(usage):
-        if not token.strip():
-            continue
-        if PARAM.fullmatch(token):
-            parts.append((token[1:-1], "param required" if token[0] == "<" else "param optional"))
-        else:
-            parts.append((token.strip(), ""))
+    stack = []
+    for token in re.split(r"([<>\[\]])", usage):
+        if token in PARAM:
+            stack.append(token)
+        elif stack and (stack[-1], token) in (("<", ">"), ("[", "]")):
+            stack.pop()
+        elif token.strip():
+            parts.append((token.strip(), PARAM[stack[-1]] if stack else ""))
     return parts
 
 
 def command_block(command):
     prefix = "" if command["mode"] == "keyword" else "/"
+    usage = command["usage"] or prefix + command["name"]
     lines = [command["summary"]]
     if command["aliases"]:
         lines.append("别名：" + "、".join(prefix + alias for alias in command["aliases"]))
@@ -54,7 +59,7 @@ def command_block(command):
         lines.append("示例：" + "；".join(command["examples"]))
     return view(
         "help/command.html",
-        parts=usage_parts(command["usage"] or prefix + command["name"]),
+        usages=[usage_parts(line) for line in USAGE_BREAK.split(usage) if line.strip()],
         permission={"superuser": "超管", "group_admin": "群管"}.get(command.get("permission")),
         lines=lines,
     )
@@ -69,9 +74,9 @@ def _categories(renderer, groups):
         if commands:
             blocks.append((title, label, commands))
     elements = [part for _, label, commands in blocks for part in [label, *(html for _, html in commands)]]
-    heights = iter(renderer.measure_blocks(elements, width=916, stylesheet=STYLE, dark=True))
+    heights = iter(renderer.measure_blocks(elements, width=CardLayout.column, stylesheet=STYLE, dark=True))
     for title, label, commands in blocks:
-        header = next(heights) + 48
+        header = next(heights) + HEADER_GAP
         yield Category(title, label, tuple(commands), header, tuple(next(heights) for _ in commands))
 
 
@@ -125,22 +130,30 @@ def _columns(categories, capacity):
 class HelpBackend(TakumiBackend):
     def layout(self, renderer, model):
         gradient = renderer.gradient(dark=True)
+        categories = list(_categories(renderer, model["groups"]))
+        single = sum(len(group.commands) for group in categories) == 1
         options = dict(
             title=heading("Help", "指令帮助", "Command Instructions for OBot"),
             tips=TIPS,
-            width=WIDTH,
+            width=CardLayout.width(1) if single else WIDTH,
             dark=True,
             gradient=gradient,
             stylesheet=STYLE,
         )
         empty = renderer.prepare(view("help/book.html", columns=[]), **options)
-        capacity = MAX_HEIGHT - empty.height
-        columns = _columns(list(_categories(renderer, model["groups"])), capacity)
+        capacity = (MAX_EDGE if single else MAX_HEIGHT) - empty.height
+        columns = _columns(categories, capacity)
         pages = [columns[i : i + COLUMNS] for i in range(0, len(columns), COLUMNS)]
         return options, pages
 
     def pages(self, renderer, model):
         options, pages = self.layout(renderer, model)
         for number, columns in enumerate(pages, 1):
-            body = view("help/book.html", columns=columns)
+            body = view(
+                "help/book.html",
+                columns=columns,
+                category_gap=CATEGORY_GAP,
+                item_gap=ITEM_GAP,
+                header_gap=HEADER_GAP,
+            )
             yield renderer.card(body, **options, page=number, total=len(pages))

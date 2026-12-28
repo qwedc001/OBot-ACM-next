@@ -1,7 +1,12 @@
-article { padding: 40px 48px 38px; color: #171a22; }
-footer { margin-top: 40px; }
+article { padding: 40px 48px 38px; color: #171a22; line-height: 1.63;
+          background: linear-gradient({{ veil }} 0 0),
+            {% if colors | length == 3 %}radial-gradient(circle farthest-corner at top left, {{ colors | join(", ") }});
+            {% else %}linear-gradient(to bottom right, {{ colors | join(", ") }});
+            {% endif %}
+}
+footer { margin-top: 24px; }
 .meta, .notes { color: #474f59; }
-.meta { display: flex; align-items: center; gap: 14px; font-size: 28px; }
+.meta { font-size: 28px; }
 h2 { margin: 24px 0 46px; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 34px 56px; margin-bottom: 34px; }
 .fact { min-width: 0; }

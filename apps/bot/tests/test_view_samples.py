@@ -14,7 +14,7 @@ def test_synthetic_cards_keep_expected_text_and_geometry(tmp_path):
     subprocess.run([sys.executable, str(script), str(tmp_path)], check=True, timeout=45)
     expected = json.loads((baseline / "samples.json").read_text(encoding="utf-8"))
     actual = json.loads((tmp_path / "samples.json").read_text(encoding="utf-8"))
-    assert expected.keys() == actual.keys() and len(expected) == 10
+    assert expected.keys() == actual.keys() and len(expected) == 11
     for name, reference in expected.items():
         sample = actual[name]
         assert sample["text"] == reference["text"]

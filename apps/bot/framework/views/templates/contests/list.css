@@ -1,11 +1,12 @@
-h1 { color: color-mix(in srgb, var(--start) 70%, black); }
-h2 { display: flex; gap: 16px; align-items: center; margin-bottom: 72px; color: #000000c0; }
+h1 { color: color-mix(in srgb, var(--accent-color) 30%, black); }
+h2 { display: flex; gap: 28px; align-items: center; margin-bottom: 72px; color: #000000c0; }
 section + section { margin-top: 128px; }
-.column { gap: 108px; }
-.contest { display: flex; gap: 48px; color: black; }
-.index { width: 124px; white-space: nowrap; flex: none; text-align: center; font-size: 78px; font-weight: 900; color: #0000003c; }
-.track { height: 8px; border-radius: 4px; background: #00000014; margin: 12px 0; }
-.track div { height: 8px; border-radius: 4px; background: #00000050; }
+.column { gap: {{ layout.section_gap }}px; }
+.contest { display: flex; gap: 36px; color: black; padding-bottom: 12px; }
+.index { width: 122px; white-space: nowrap; flex: none; text-align: center; font-size: 78px; font-weight: 900; color: #0000003c; margin-top: -14px; }
+.idle { text-align: right; }
+.track { height: 14px; border-radius: 7px; background: #00000010; margin: 12px 0 8px; }
+.track div { height: 14px; border-radius: 7px; background: #0000002c; }
 .et { font-size: 24px; }
 .info { display: flex; flex-direction: column; gap: 12px; min-width: 0; flex: 1; }
 .info .line { display: flex; gap: 8px; align-items: flex-start; }
@@ -13,4 +14,4 @@ section + section { margin-top: 128px; }
 .line .icon { margin-top: .16em; }
 .source { font-weight: 900; font-size: 20px; }
 .event { font-size: 56px; font-weight: 900; }
-.warning { font-size: 28px; margin-top: 108px; }
+.warning { font-size: 28px; margin-top: {{ layout.section_gap }}px; }

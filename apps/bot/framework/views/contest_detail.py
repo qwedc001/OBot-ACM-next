@@ -1,7 +1,6 @@
 """The expanded contest view shares the list snapshot and card footer."""
 
 from ..contests import Contest, format_duration, format_time
-from .sections import icon
 from .takumi import view
 
 STYLE = "contests/detail.css"
@@ -22,7 +21,6 @@ def contest_detail(renderer, model):
     )
     body = view(
         "contests/detail.html",
-        symbol=icon(contest.platform, 32),
         title=model["title"],
         contest=contest,
         fields=fields,

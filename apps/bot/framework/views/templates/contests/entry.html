@@ -1,5 +1,5 @@
 <div class="contest">
-  <div class="index">{{ index }}
+  <div class="index{% if not running %} idle{% endif %}">{{ index }}
     {% if running %}<div class="track">{% if ratio %}<div style="width:{{ ratio }}%"></div>{% endif %}</div>
       <div class="et">{{ ratio | int }}% ET</div>{% endif %}
   </div>
