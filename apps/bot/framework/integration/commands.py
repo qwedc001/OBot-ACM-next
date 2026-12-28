@@ -67,7 +67,13 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs)
             meta=CommandMeta(description=spec.summary, compact=False),
             namespace=namespace,
         ),
-        extensions=[TextCommandSource(spec.invocation_names(catalog.separator), compact_aliases)],
+        extensions=[
+            TextCommandSource(
+                spec.invocation_names(catalog.separator),
+                compact_aliases,
+                quoted_action=kwargs.pop("quoted_action", None),
+            )
+        ],
         use_cmd_start=True,
         use_cmd_sep=False,
         skip_for_unmatch=False,

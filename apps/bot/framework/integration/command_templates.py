@@ -69,9 +69,10 @@ class TextCommandSource(Extension):
     # different command, for example the long s in a maintenance operation.
     _lower = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
-    def __init__(self, names, compact_aliases):
+    def __init__(self, names, compact_aliases, *, quoted_action=None):
         self.names = {name.translate(self._lower): name for name in names}
         self.compact = tuple(compact_aliases)
+        self.quoted_action = quoted_action
         self.starts = sorted(get_driver().config.command_start, key=len, reverse=True)
 
     async def message_provider(self, event, state, bot, use_origin=False):
@@ -87,5 +88,10 @@ class TextCommandSource(Extension):
         head = body.split(maxsplit=1)[0]
         name = self.names.get(head.translate(self._lower))
         if name:
-            return UniMessage(prefix + name + body[len(head) :])
+            args = body[len(head) :]
+            # Alconna removes quotes before checking for subcommands. A declared
+            # positional query may itself be named "today" or "recent".
+            if self.quoted_action and args.lstrip().startswith(('"', "'")):
+                args = " " + self.quoted_action + args
+            return UniMessage(prefix + name + args)
         return UniMessage(text) if head.startswith(self.compact) else UniMessage()

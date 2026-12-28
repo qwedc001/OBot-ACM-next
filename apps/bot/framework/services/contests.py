@@ -135,18 +135,24 @@ class ContestsService(Service):
             logger.warning("Contest image unavailable")
             return text_chunks(fallback + "\n图片暂不可用，已返回文字内容。")
 
-    async def detail(self, context, query, *, image_available=True):
+    async def detail(self, context, query, *, image_available=True, recent=False, position=None):
         if not query.strip() or len(query) > 160:
             return ("请输入不超过 160 字的比赛名称、简称或查询标识。",)
         snapshot = await self.collect()
-        candidates, fuzzy = await asyncio.to_thread(search_contests, snapshot.items, query)
+        items = select_contests(snapshot.items, snapshot.now) if recent else snapshot.items
+        candidates, fuzzy = await asyncio.to_thread(search_contests, items, query)
+        if position is not None and candidates:
+            if not 1 <= position <= min(len(candidates), 5):
+                return ("该序号没有对应比赛，请重新查询候选列表。",)
+            candidates = (candidates[position - 1],)
         if not candidates:
             text = "未找到匹配的比赛，可先使用 /contest 查看近日比赛。"
         elif len(candidates) == 1:
             text = ("近似匹配：\n" if fuzzy else "") + candidates[0].text(snapshot.now)
         else:
             text = "找到多个相近比赛，请用查询标识选择：\n" + "\n\n".join(
-                f"{c.name} · {format_time(c.start)}\n/contest detail {c.key}" for c in candidates[:5]
+                f"{i}. {c.name} · {format_time(c.start)}\n/contest detail {c.key}"
+                for i, c in enumerate(candidates[:5], 1)
             )
             if len(candidates) > 5:
                 text += "\n仅显示前 5 项，请缩小查询范围。"
