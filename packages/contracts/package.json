@@ -1,6 +1,6 @@
 {
   "name": "@obot/contracts",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
   "description": "OBot API Contracts and Generated SDK",
   "type": "module",
