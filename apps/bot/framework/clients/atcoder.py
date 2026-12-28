@@ -11,6 +11,9 @@ from ._contests import atcoder_contests
 from ._profiles import ProfileClient, content, document, elements, optional
 from .http import UpstreamError
 
+COMMON_SERIES = ("abc", "arc", "agc", "ahc")
+CONTEST_TYPES = (*COMMON_SERIES, "common", "sp", "all")
+
 
 class AtcoderClient(ProfileClient):
     pattern = r"[A-Za-z0-9_]{1,32}"
@@ -70,29 +73,40 @@ class AtcoderClient(ProfileClient):
 
         raise ValueError("难度格式错误，应为整数或区间如 1200-1600 或 -800-500")
 
-    async def pick_problem(
-        self, contest_type: str | None = None, diff_str: str | None = None
-    ) -> dict | None:
+    async def pick_problem(self, contest_type: str | None = None, diff_str: str | None = None) -> dict | None:
         """Pick a random AtCoder problem by contest type and difficulty."""
-        problems, models = await self.get_kenkoooo_data()
         ctype = (contest_type or "").strip().lower()
-        if ctype and ctype not in {"abc", "arc", "agc", "all"}:
-            raise ValueError("比赛类型仅支持 abc、arc、agc 或 all")
+        if ctype and ctype not in CONTEST_TYPES:
+            raise ValueError("比赛类型仅支持 " + "、".join(CONTEST_TYPES))
 
         min_diff, max_diff = self.parse_difficulty_range(diff_str)
         if min_diff is not None and max_diff is not None and min_diff > max_diff:
             min_diff, max_diff = max_diff, min_diff
+        problems, models = await self.get_kenkoooo_data()
+        return await asyncio.to_thread(self._choose, problems, models, ctype, min_diff, max_diff)
 
+    @staticmethod
+    def _choose(problems, models, ctype, min_diff, max_diff):
         candidates = []
         for prob in problems:
             if not isinstance(prob, dict):
                 continue
-            cid = str(prob.get("contest_id", "")).lower()
-            if ctype and ctype != "all" and not cid.startswith(ctype):
+            cid = prob.get("contest_id")
+            if not isinstance(cid, str) or not cid:
+                continue
+            cid = cid.lower()
+            if ctype in COMMON_SERIES and not cid.startswith(ctype):
+                continue
+            if ctype in {"common", "sp"} and cid.startswith(COMMON_SERIES) != (ctype == "common"):
                 continue
 
             pid = prob.get("id")
-            if not pid:
+            if (
+                not isinstance(pid, str)
+                or not pid
+                or not isinstance(prob.get("title") or prob.get("name") or pid, str)
+                or not isinstance(prob.get("problem_index", ""), str)
+            ):
                 continue
             model = models.get(pid, {})
             if not isinstance(model, dict):
@@ -102,7 +116,7 @@ class AtcoderClient(ProfileClient):
             if raw_diff is not None:
                 try:
                     difficulty = int(raw_diff)
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, OverflowError):
                     difficulty = None
 
             if min_diff is not None or max_diff is not None:
@@ -122,7 +136,7 @@ class AtcoderClient(ProfileClient):
         contest_id = chosen.get("contest_id", "")
         prob_id = chosen.get("id", "")
         index = chosen.get("problem_index", "")
-        title = chosen.get("title") or chosen.get("name", "")
+        title = chosen.get("title") or chosen.get("name") or prob_id
         url = f"https://atcoder.jp/contests/{contest_id}/tasks/{prob_id}"
 
         return {

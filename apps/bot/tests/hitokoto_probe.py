@@ -68,6 +68,10 @@ async def check_fun(services, request, separator, root):
             result = await request(f"/rand atc {kind} {diff or ''}", "member")
             assert "B. Test" in result and "未评定" in result
             atc.assert_awaited_with(kind, diff)
+        for kind in ("abc", "arc", "agc", "ahc", "common", "sp", "all"):
+            assert "B. Test" in await request(f"/rand atc 900 {kind.upper()}", "private")
+            atc.assert_awaited_with(kind, "900")
+        assert "格式有误" in await request("/rand atc 900", "private")
         for invalid in (
             "选择",
             "shuffle",
@@ -75,6 +79,8 @@ async def check_fun(services, request, separator, root):
             "shuffleattached",
             "rand seq 2 bad",
             "rand num 1 2 seq 3",
+            "rand num 1 2 num 3 4",
+            "rand int 1 2 num 3 4",
             "rand word atc abc",
             'rand cf " "',
             "rand num 1",
@@ -88,11 +94,12 @@ async def check_fun(services, request, separator, root):
             "rand cf dp bad",
             "rand cf dp 1600 no",
             "rand atc",
+            "rand atc invalid",
             "rand atc abc 10 extra",
         ):
             result = await request("/" + invalid, "private")
             assert "指令匹配失败" in result, (invalid, result)
-        assert cf.await_count == atc.await_count == 4
+        assert cf.await_count == 4 and atc.await_count == 11
 
 
 async def main():
