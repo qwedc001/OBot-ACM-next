@@ -126,7 +126,7 @@ async def test_real_chinese_card_and_artifact_scope(renderer):
         assert png.format == "PNG"
         assert png.size == (artifact.width, artifact.height) == (1172, png.height)
         assert 850 <= png.height <= 1300
-        assert png.getpixel((166, 440))[:3] == (254, 1, 5)
+        assert png.convert("RGB").getpixel((166, 440)) == (254, 1, 5)
     with pytest.raises(AccessDenied):
         await renderer.artifacts.read(ROOT, artifact.id)
 
@@ -141,7 +141,7 @@ async def test_measured_pages_keep_whole_rows_and_same_gradient(renderer):
     for page in pages:
         data = await renderer.artifacts.read(USER, page.id)
         with Image.open(io.BytesIO(data)) as png:
-            colors.append(png.getpixel((png.width - 72, png.height // 2)))
+            colors.append(png.convert("RGB").getpixel((png.width - 72, png.height // 2)))
     assert all(abs(a - b) <= 1 for a, b in zip(*colors, strict=True))
 
 
