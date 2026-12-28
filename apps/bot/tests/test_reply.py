@@ -305,3 +305,57 @@ async def test_sdk_error_retains_only_numeric_diagnostics(client, bot, monkeypat
     assert failure.value.status_code == 403 and failure.value.code == 400123
     assert str(failure.value) == "Message delivery failed"
     assert "secret" not in str(failure.value.__dict__)
+
+
+@pytest.fixture
+def upload_patch(monkeypatch):
+    from patches.qq_upload import install_upload
+
+    for name in ("call_api", "post_group_upload", "post_c2c_upload"):
+        monkeypatch.setattr(Bot, name, getattr(Bot, name))
+    install_upload()
+    first = Bot.call_api
+    install_upload()
+    assert Bot.call_api is first
+
+
+@pytest.mark.parametrize("group", [True, False])
+@pytest.mark.parametrize("filename", [None, "test.png"])
+async def test_upload_failure_is_definitely_unsent(client, bot, monkeypatch, upload_patch, group, filename):
+    error = TimeoutError("private payload")
+    error.code = 10001
+    api = AsyncMock(side_effect=error)
+    monkeypatch.setattr(bot.adapter, "_call_api", api, raising=False)
+    # Adapter 1.7.3 uses multipart preparation only above ten MiB.
+    content = b"x" * (10 * 1024 * 1024 + 1) if filename else b"content"
+    with pytest.raises(DeliveryFailed) as failure:
+        await client.send(Message(Image(content, filename)), bot=bot, event=event(group))
+    failed = failure.value
+    assert failed.definitely_unsent and failed.code == 10001
+    assert "private" not in str(failed) and failed.__suppress_context__
+    name = "group" if group else "c2c"
+    stage = "upload_prepare" if filename else "files"
+    assert api.await_count == 1 and api.await_args.args[1] == f"post_{name}_{stage}"
+
+
+@pytest.mark.parametrize("group", [True, False])
+async def test_ambiguous_media_post_cannot_be_retried(client, bot, monkeypatch, upload_patch, group):
+    error = TimeoutError("private")
+    error.definitely_unsent = True  # an untrusted SDK attribute
+    api = AsyncMock(side_effect=[SimpleNamespace(file_info="uploaded"), error])
+    monkeypatch.setattr(bot.adapter, "_call_api", api, raising=False)
+    target = SendTarget("QQ", "group" if group else "c2c", "destination")
+    with pytest.raises(DeliveryFailed) as failure:
+        await client.send_to(Message(Image(b"content")), target, bot=bot)
+    assert not failure.value.definitely_unsent
+    assert api.await_count == 2 and api.await_args.args[1].endswith("_messages")
+
+
+async def test_upload_preserves_immediate_sends_and_cancellation(bot, monkeypatch, upload_patch):
+    api = AsyncMock(side_effect=[TimeoutError(), TimeoutError(), asyncio.CancelledError()])
+    monkeypatch.setattr(bot.adapter, "_call_api", api, raising=False)
+    for options in ({}, {"srv_send_msg": True}):
+        with pytest.raises(TimeoutError):
+            await bot.post_group_files(group_openid="group", **options)
+    with pytest.raises(asyncio.CancelledError):
+        await bot.post_group_files(group_openid="group", srv_send_msg=False)
