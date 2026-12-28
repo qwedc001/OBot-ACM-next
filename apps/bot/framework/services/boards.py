@@ -21,7 +21,6 @@ from ..contracts import AccessDenied, Actor, Role, SceneKind
 from ..messages import Image, Message, SendTarget, Text
 from ..models import BoardBindToken, BoardConfig, BoardSnapshot
 from ..web_url import public_origin
-from ..scene_rules import board_push_blocked
 from .base import Service
 
 PRIVATE = {SceneKind.C2C, SceneKind.DIRECT, SceneKind.WEB}
@@ -574,6 +573,8 @@ class BoardService(Service):
         return "已通过主动接口发送昨日榜单，请检查是否收到图片。"
 
     async def daily_push(self):
+        from ..scene_rules import board_push_blocked
+
         async with self.sessions() as session:
             configs = (
                 await session.scalars(select(BoardConfig).where(BoardConfig.push_target.is_not(None)))
