@@ -7,6 +7,7 @@ from nonebot.adapters import Bot, Event
 from nonebot.plugin import PluginMetadata
 
 from framework.catalog import CommandDirectory, CommandSpec, catalog
+from framework.clients.atcoder import CONTEST_TYPES
 from framework.clients.reply import DeliveryFailed, UnsupportedContent
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
@@ -77,6 +78,8 @@ dazs = tool(
 )
 
 
+_DIFFICULTY = r"[+-]?[0-9]{1,5}(?:-(?:[+-]?[0-9]{1,5})?)?"
+_ATC_FILTER = rf"re:(?i:{'|'.join(CONTEST_TYPES)}|{_DIFFICULTY})"
 _INTEGER = r"re:[+-]?[0-9]{1,10}"
 rand_spec = CommandSpec(
     id="fun.rand",
@@ -115,9 +118,7 @@ rand = template_command(
     ),
     Subcommand(
         "atc",
-        Args["contest_type", r"re:(?i:abc|arc|agc|all|common|ahc|sp)"][
-            "diff?", r"re:[+-]?[0-9]{1,5}(?:-(?:[+-]?[0-9]{1,5})?)?"
-        ],
+        Args["contest_type", _ATC_FILTER]["diff?", _ATC_FILTER],
     ),
     priority=10,
     block=True,
@@ -182,7 +183,7 @@ async def rand_cf(
 
 @rand.assign("atc")
 async def rand_atc(services: BotServices, reply: Reply, contest_type: str, diff: str | None = None) -> None:
-    await reply.finish(await services.fun.atcoder_problem(contest_type, diff))
+    await reply.finish(await services.atcoder_problem.pick(contest_type, diff, require_type=True))
 
 
 def fixed_reply(name: str, alias: str, response: str) -> None:

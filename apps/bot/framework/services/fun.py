@@ -6,8 +6,6 @@ import re
 from pathlib import Path
 from random import Random
 
-from ..clients.atcoder import AtcoderClient
-from ..clients.http import UpstreamError
 from ..paths import PROJECT_ROOT
 from .base import Service
 
@@ -34,14 +32,11 @@ def _answers(path: Path) -> list[str]:
 
 
 class FunService(Service):
-    dependencies = ("clients.atcoder",)
-
     @classmethod
     def build(cls, container):
-        return cls(container.clients.atcoder)
+        return cls()
 
-    def __init__(self, atcoder: AtcoderClient, *, rng: Random | None = None, answers: Path = ANSWERS):
-        self.atcoder = atcoder
+    def __init__(self, *, rng: Random | None = None, answers: Path = ANSWERS):
         self.rng = rng or Random()
         self.answers = answers
 
@@ -88,21 +83,3 @@ class FunService(Service):
         except (OSError, ValueError, RecursionError):
             return "[答案之书] 资源无法读取，请联系管理员检查答案文件。"
         return f"[答案之书] {self.rng.choice(answers)}"
-
-    async def atcoder_problem(self, contest_type: str, difficulty: str | None = None) -> str:
-        try:
-            problem = await self.atcoder.pick_problem(contest_type, difficulty)
-        except ValueError:
-            return "比赛类型或难度格式有误，请查看 /help rand。"
-        except (UpstreamError, TimeoutError):
-            return "获取 AtCoder 题库数据失败，请稍后重试。"
-        if not problem:
-            return "未找到满足条件的题目，请尝试放宽条件。"
-        index, title = problem["index"], problem["title"]
-        if index and not title.lower().startswith(f"{index.lower()}."):
-            title = f"{index}. {title}"
-        diff = "未评定" if problem["difficulty"] is None else f"*{problem['difficulty']}"
-        return (
-            f"[AtCoder] 随机选题\n\n{title}\n比赛: {problem['contest_id'].upper()}"
-            f"\n难度: {diff}\n链接: {problem['url']}"
-        )

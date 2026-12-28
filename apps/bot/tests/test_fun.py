@@ -4,17 +4,15 @@ import json
 import re
 from collections import Counter
 from random import Random
-from unittest.mock import AsyncMock
 
 import pytest
 
-from framework.clients.http import UpstreamError
 from framework.services.fun import FunService
 
 
 @pytest.fixture
 def fun(tmp_path):
-    return FunService(AsyncMock(), rng=Random(1337), answers=tmp_path / "dazs_ans.json")
+    return FunService(rng=Random(1337), answers=tmp_path / "dazs_ans.json")
 
 
 async def test_choose_positions_and_empty_options(fun):
@@ -65,20 +63,3 @@ async def test_answers_not_required_at_start_and_recover_after_install(fun):
         assert "资源无法读取" in await fun.answer("明天见吗")
     fun.answers.write_text('["是的。"]', encoding="utf-8")
     assert await fun.answer("明天见吗") == "[答案之书] 是的。"
-
-
-async def test_atcoder_result_and_failures(fun):
-    picker = fun.atcoder.pick_problem
-    picker.return_value = dict(
-        index="A", title="A. Train", contest_id="abc001", difficulty=0, url="https://example.com"
-    )
-    reply = await fun.atcoder_problem("abc", "0")
-    picker.assert_awaited_once_with("abc", "0")
-    assert "A. Train" in reply and "A. A." not in reply and "难度: *0" in reply
-    picker.return_value = None
-    assert "未找到" in await fun.atcoder_problem("all")
-    picker.side_effect = ValueError("internal data")
-    assert "格式有误" in await fun.atcoder_problem("abc")
-    picker.side_effect = UpstreamError("internal data")
-    reply = await fun.atcoder_problem("all")
-    assert "失败" in reply and "internal data" not in reply
