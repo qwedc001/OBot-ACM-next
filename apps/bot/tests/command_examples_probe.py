@@ -35,6 +35,21 @@ BOARD_ARGUMENTS = {
 }
 
 
+GUIDE_COMMAND = re.compile(r"`(/[^`\n]+)`")
+
+
+def mainline_invocations(guide):
+    """Only unmarked names in the two command columns are promised on 0.17."""
+    _, heading, table = guide.partition("## 按模块查找")
+    assert heading, "Missing compatibility table"
+    for row in table.splitlines():
+        if not row.startswith("| `/") or "†" in row:
+            continue
+        for column in row.split(" | ")[:2]:
+            for invocation in GUIDE_COMMAND.findall(column.partition("迁移版")[0]):
+                yield re.split(r" [<\[]", invocation, maxsplit=1)[0]
+
+
 def actions(command, parent=""):
     for child in command.options:
         if not isinstance(child, Subcommand):
@@ -142,7 +157,8 @@ async def verify(root):
         guide = (Path(__file__).resolve().parents[3] / "docs" / "command-compatibility.md").read_text(
             encoding="utf-8"
         )
-        documented = re.findall(r"\x60(/[^\x60\n]+)\x60", guide)
+        documented = GUIDE_COMMAND.findall(guide)
+        registered = set()
         heads = {example.split()[0] for example in documented}
         examples_seen = 0
         for spec in catalog.commands:
@@ -152,7 +168,9 @@ async def verify(root):
                 else ("member" if SceneKind.C2C not in spec.scopes else None)
             )
             user = "operator" if spec.permission == Role.SUPERUSER else "member"
-            assert {"/" + key for key in spec.invocation_names()} <= heads, spec.id
+            names = {"/" + key for key in spec.invocation_names()}
+            assert names <= heads, spec.id
+            registered.update(names)
             name = spec.preferred_name(catalog.separator)
             examples = spec.help_item(catalog.separator, "/")["examples"]
             if spec.id == "dashboard.verify":
@@ -180,6 +198,7 @@ async def verify(root):
             for path, aliases in actions(commands[spec.id]):
                 for spelling in (path, *aliases):
                     label = "/" + spec.preferred_name() + " " + spelling
+                    registered.add(label)
                     assert any(line == label or line.startswith(label + " ") for line in documented), label
                 base = "/" + name + " " + path
                 sample = next((item for item in examples if item.startswith(base + " ")), base)
@@ -189,6 +208,8 @@ async def verify(root):
                 primary = await run((base + " " + tail).strip())
                 for alias in aliases:
                     assert primary == await run(f"!{name} {alias} {tail}".strip()), (name, alias)
+        unavailable = set(mainline_invocations(guide)) - registered
+        assert not unavailable, f"Mark migration-only spellings in the guide: {sorted(unavailable)}"
         for text in ("/git pull", "!update restore", "/审核来只", "/ping", "/debug markdown"):
             await dispatch(text, None, role="admin", error="权限不足")
             await dispatch(text, None, user="operator", role="member", ordinary=True)
