@@ -17,6 +17,7 @@ from .platforms import get_platform, load_platforms, registered_platforms, suppo
 
 def install_lifecycle(services: Services) -> None:
     driver = get_driver()
+    services.catalog.configure_starts(driver.config.command_start)
     load_platforms(services.settings.obot_platforms)
 
     async def startup():

@@ -111,7 +111,7 @@ async def main():
                                 assert f"你可能想用：\n{invocation} info <账号标识>" in failure
                                 assert "用法：/cf user" not in failure
                             else:
-                                assert "用法：/cf user <账号标识>" in failure
+                                assert f"用法：{invocation[0]}cf user <账号标识>" in failure
                                 assert "你可能想用" not in failure
                             assert "example" not in failure and query.await_count == before
                     for typo, suggested in (("identit", "identity"), ("usr", "user"), ("car", "card")):

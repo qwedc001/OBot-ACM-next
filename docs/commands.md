@@ -1,5 +1,7 @@
 # 命令模板与独立 Handler
 
+新增指令前请阅读[命名与调用规范](command-standard.md)和[用户对照表](command-compatibility.md)。
+
 所有业务 Plugin 使用 `template_command` 声明 Alconna 语法，用 `assign` 将每个子命令绑定到一个独立的异步 handler。禁止在总 handler 内通过 `shlex`、`split`、`argv[0]` 或大段 `if/elif` 选择功能。参数声明、必填与可选参数、枚举取值、引号与嵌套子命令都交给 `nonebot-plugin-alconna`。
 
 ## 注册与执行

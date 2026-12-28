@@ -8,6 +8,16 @@ from enum import StrEnum
 from .contracts import Role, SceneKind
 
 
+def _format_references(text: str, names: dict[str, str], prefix: str) -> str:
+    """Format only registered tokens in declarations, preserving URLs and literal paths."""
+
+    def format_token(match: re.Match[str]) -> str:
+        target = names.get(match[1].casefold())
+        return prefix + target if target else match[0]
+
+    return re.sub(r"(?<![^\s；：（])/([^\s；（）]+)", format_token, text)
+
+
 class MatchMode(StrEnum):
     COMMAND = "command"
     PREFIX = "prefix"
@@ -31,6 +41,11 @@ class CommandSpec:
     example_alias: str | None = None
     menu_label: str | None = None
     scene_permissions: tuple[tuple[SceneKind, Role], ...] = ()
+    # Filled by the registration template, also used by discovery and help.
+    compact_aliases: tuple[str, ...] = ()
+    alias_arguments: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    priority: int = 1
+    block: bool = False
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z][a-z0-9_.-]*", self.id):
@@ -53,6 +68,8 @@ class CommandSpec:
             raise ValueError("Command names cannot contain whitespace or a leading slash")
         if len({name.casefold() for name in names}) != len(names):
             raise ValueError("Duplicate command alias")
+        if self.example_alias in dict(self.alias_arguments):
+            raise ValueError("The recommended name cannot be a shortcut with fixed arguments")
         if self.example_alias is not None and self.example_alias not in self.aliases:
             raise ValueError("Example alias must be a registered command alias")
         if self.menu_label is not None and not self.menu_label.strip():
@@ -72,29 +89,55 @@ class CommandSpec:
     def invocation_names(self, separator: str = ".") -> tuple[str, ...]:
         return (self.qualified_name(separator), *self.aliases)
 
+    def preferred_name(self, separator: str = ".") -> str:
+        return self.example_alias or self.qualified_name(separator)
+
     def expand_example(self, text: str, separator: str = ".") -> str:
-        return self._format_invocation(text, self.example_alias or self.qualified_name(separator), separator)
+        return self._format_invocation(text, self.preferred_name(separator), separator)
+
+    def _declarations(self, name: str, separator: str) -> dict[str, str]:
+        # A declaration can use the local name or a dot-qualified path even
+        # when the runtime separator changes. This does not add aliases.
+        names = {*self.invocation_names(separator), self.name, self.qualified_name()}
+        shortcuts = dict(self.alias_arguments)
+        return {key.casefold(): " ".join((name, *shortcuts.get(key, ()))) for key in names}
 
     def _format_invocation(self, text: str, name: str, separator: str) -> str:
         start = "" if self.mode == MatchMode.KEYWORD else "/"
-        # Declarations may use a local name or a dot-qualified path even when
-        # the runtime separator changes; this does not register extra aliases.
-        names = {*self.invocation_names(separator), self.name, self.qualified_name()}
+        names = self._declarations(name, separator)
         for source in sorted(names, key=len, reverse=True):
             invocation = start + source
             if text[: len(invocation)].casefold() == invocation.casefold():
                 tail = text[len(invocation) :]
                 if self.mode == MatchMode.PREFIX or not tail or tail[0].isspace():
-                    return start + name + tail
+                    return start + names[source] + tail
         return text
 
-    def display_usage(self, separator: str = ".") -> str:
-        start = "" if self.mode == MatchMode.KEYWORD else "/"
-        return (
-            self._format_invocation(self.usage, self.qualified_name(separator), separator)
-            if self.usage
-            else start + self.qualified_name(separator)
-        )
+    def display_usage(self, separator: str = ".", *, preferred: bool = False, prefix: str = "/") -> str:
+        name = self.preferred_name(separator) if preferred else self.qualified_name(separator)
+        start = "" if self.mode == MatchMode.KEYWORD else prefix
+        if not self.usage:
+            return start + name
+
+        if self.mode != MatchMode.COMMAND:
+            return self._format_invocation(self.usage, name, separator)
+
+        return _format_references(self.usage, self._declarations(name, separator), prefix)
+
+    def help_item(self, separator: str, prefix: str) -> dict:
+        item = self.to_dict(separator)
+        item["prefix"] = "" if self.mode == MatchMode.KEYWORD else prefix
+        item["usage"] = self.display_usage(separator, preferred=True, prefix=prefix)
+        if self.mode != MatchMode.KEYWORD:
+            item["examples"] = [prefix + example.removeprefix("/") for example in item["examples"]]
+        shortcuts = dict(self.alias_arguments)
+        item["aliases"] = [
+            f"{alias} → {prefix}{self.preferred_name(separator)} {' '.join(shortcuts[alias])}"
+            if alias in shortcuts
+            else alias
+            for alias in self.aliases
+        ]
+        return item
 
     def to_dict(self, separator: str = ".") -> dict:
         return {
@@ -141,6 +184,20 @@ class CommandCatalog:
         self._directories: dict[tuple[str, ...], CommandDirectory] = {}
         self._frozen = False
         self.separator = "."
+        self.starts = ("/",)
+
+    def configure_starts(self, starts: set[str]) -> None:
+        if self._frozen:
+            raise RuntimeError("Command catalog is frozen")
+        self.starts = tuple(sorted(starts, key=lambda key: (-len(key), key)))
+
+    @property
+    def prefix(self) -> str:
+        return "/" if "/" in self.starts else next(iter(self.starts), "")
+
+    def match_prefix(self, text: str) -> str:
+        text = text.lstrip()
+        return next((prefix for prefix in self.starts if text.startswith(prefix)), self.prefix)
 
     def configure_separator(self, separator: str) -> None:
         if self._frozen or self._commands or self._directories:
@@ -180,6 +237,12 @@ class CommandCatalog:
                         prefix = (
                             spec.mode == MatchMode.PREFIX and prior.casefold().startswith(name.casefold())
                         ) or (other.mode == MatchMode.PREFIX and name.casefold().startswith(prior.casefold()))
+                        # Distinct compact matchers may overlap only when the
+                        # more specific command will block the shorter one first.
+                        if name in spec.compact_aliases and prior.casefold().startswith(name.casefold()):
+                            prefix |= not other.block or other.priority >= spec.priority
+                        if prior in other.compact_aliases and name.casefold().startswith(prior.casefold()):
+                            prefix |= not spec.block or spec.priority >= other.priority
                         if same or prefix:
                             raise ValueError(f"Conflicting command alias: {name}")
         self._validate_tree((*self.commands, spec), tuple(self._directories.values()))
@@ -229,11 +292,7 @@ class CommandCatalog:
                 result.append(spec)
         return tuple(result)
 
-    async def help_model(self, check: Callable[[CommandSpec], Awaitable[bool]], query: str = "") -> dict:
-        # Help is an exhaustive list of executable commands. Hidden metadata
-        # still affects discovery consumers, but never substitutes for policy.
-        commands = await self.visible(check, include_hidden=True)
-        query = query.strip().lstrip("/").casefold()
+    def _help_path(self, query: str) -> tuple[str, ...]:
         path = tuple(query.split(self.separator)) if query else ()
         for length in range(1, len(path) + 1):
             for directory in self._directories.values():
@@ -244,6 +303,29 @@ class CommandCatalog:
                     and path[length - 1] in {alias.casefold() for alias in directory.aliases}
                 ):
                     path = primary + path[length:]
+        return path
+
+    async def help_model(self, check: Callable[[CommandSpec], Awaitable[bool]], query: str = "") -> dict:
+        # Help is an exhaustive list of executable commands. Hidden metadata
+        # still affects discovery consumers, but never substitutes for policy.
+        commands = await self.visible(check, include_hidden=True)
+        text = query.strip()
+        query = text.casefold()
+        path = self._help_path(query)
+        start = next((prefix for prefix in self.starts if prefix and text.startswith(prefix)), "/")
+        # A prefix may itself be a directory or the start of an alias. Resolve
+        # registered names first, even if the resulting command is restricted.
+        if (
+            text.startswith(start)
+            and path not in self._directories
+            and not any(
+                tuple(part.casefold() for part in spec.path[: len(path)]) == path
+                or any(alias.casefold() == query for alias in spec.aliases)
+                for spec in self._commands.values()
+            )
+        ):
+            query = text[len(start) :].casefold()
+            path = self._help_path(query)
         directories = self.directory_index(commands)
         is_directory = not query or any(tuple(item["path"]) == path for item in directories)
         if is_directory:
@@ -260,7 +342,7 @@ class CommandCatalog:
         grouped: dict[tuple[str, ...], list[dict]] = {}
         for spec in selected:
             parent = tuple(part.casefold() for part in spec.path[:-1])
-            grouped.setdefault(parent, []).append(spec.to_dict(self.separator))
+            grouped.setdefault(parent, []).append(self._help_item(spec))
         descriptions = {tuple(item["path"]): item["summary"] for item in directories}
         return {
             "title": "Lowlight 帮助手册"
@@ -271,6 +353,7 @@ class CommandCatalog:
                 else self.separator.join(path)
             ),
             "separator": self.separator,
+            "prefix": self.prefix,
             "count": len(selected),
             "found": is_directory or bool(selected),
             "groups": [
@@ -293,9 +376,10 @@ class CommandCatalog:
             return "没有找到当前场景可用的目录或指令。"
         if not model["count"]:
             return "当前场景没有可用指令。"
+        prefix = model.get("prefix", "/")
         sections = [
             model["title"],
-            f"当前可用 {model['count']} 条指令。使用 /help 模块名 或 /help 指令 查看详情，/help text 查看文字。",
+            f"当前可用 {model['count']} 条指令。使用 {prefix}help 模块名 或 {prefix}help 指令 查看详情，{prefix}help text 查看文字。",
             "参数：<必填>，[可选]，a|b 表示任选其一",
         ]
         for group in model["groups"]:
@@ -303,12 +387,24 @@ class CommandCatalog:
             sections.extend(cls.command_description(spec) for spec in group["commands"])
         return "\n\n".join(sections)
 
+    def _help_item(self, spec: CommandSpec) -> dict:
+        item = spec.help_item(self.separator, self.prefix)
+        if self.prefix != "/" and "/" in spec.summary:
+            links = {
+                name.casefold(): name
+                for other in self.commands
+                if other.mode != MatchMode.KEYWORD
+                for name in other.invocation_names(self.separator)
+            }
+            item["summary"] = _format_references(spec.summary, links, self.prefix)
+        return item
+
     def command_help(self, spec: CommandSpec) -> str:
-        return self.command_description(spec.to_dict(self.separator))
+        return self.command_description(self._help_item(spec))
 
     @staticmethod
     def command_description(spec: dict) -> str:
-        start = "" if spec["mode"] == MatchMode.KEYWORD else "/"
+        start = "" if spec["mode"] == MatchMode.KEYWORD else spec.get("prefix", "/")
         return "\n".join(
             filter(
                 None,

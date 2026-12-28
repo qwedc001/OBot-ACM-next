@@ -90,7 +90,7 @@ uv run --no-sync python -m framework.admin superuser add USER_ID
 uv run --no-sync python -m framework.admin superuser remove USER_ID
 ```
 
-这些维护入口只面向具有服务器数据库访问权的操作者，不暴露为 QQ 或公开 HTTP 指令。普通用户不能运行 maintenance 获取 whoami。
+这些维护入口只面向具有服务器数据库访问权的操作者，不暴露为 QQ 或公开 HTTP 指令。普通用户可以用聊天指令 `/whoami` 查看自己的身份。
 
 ## 指令与帮助
 
@@ -100,7 +100,7 @@ uv run --no-sync python -m framework.admin superuser remove USER_ID
 
 maintenance 包含 ping、whoami、whoisthis、status；其中 whoami 为 everyone，显示普通用户、群管理员或超级管理员的实际角色，其余要求 superuser。正式路径 `/maintenance.ping` 等，短别名 `/ping` 等。help 位于独立 `apps/bot/plugins/help.py`，正式路径 `/help`，everyone 可用，默认图片；`/help text` 显式文字。
 
-`/help` 展示当前用户所有可执行的已注册命令，包括已授权的 hidden 项；`/help maintenance` 展开模块，`/help ping` 或 `/help maintenance.ping` 展示详情。目录由可见命令推导，不显示不可访问的模块。系统 COMMAND_SEP 默认英文句点，可切换其他标点；example_alias 允许示例使用已注册短别名，maintenance 已设置。maintainence 是帮助目录纠错别名。
+`/help` 展示当前用户所有可执行的已注册命令，包括已授权的 hidden 项；`/help maintenance` 展开模块，`/help whoami` 或 `/help maintenance.whoami` 展示详情。目录由可见命令推导，不显示不可访问的模块。系统 COMMAND_SEP 默认英文句点，可切换其他标点；`example_alias` 为图文帮助、示例和错误提示选定同一个已注册短名。maintainence 是帮助目录纠错别名。
 
 帮助图直接移植原版 OBot 的 Pixie 绘制类，保留字号、间距、深色画布、模块标题和参数标记；适配层仅输入当前目录数据。沿用原版最多四栏和固定栏宽，按实际折行测量高度，保持模块顺序并均衡连续模块的栏高。整模块保持同栏，仅在单模块超出安全高度时按完整指令续栏并重复标题，不裁剪或遗漏指令。边长不超过 8192，像素总量不超过 2400 万；仅超限时分页。排队期间权限变化时重新生成文字；渲染依赖缺失或渲染失败时回退完整过滤后的文字。
 
