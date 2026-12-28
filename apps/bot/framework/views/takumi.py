@@ -2,6 +2,7 @@
 
 import re
 from functools import cache, lru_cache
+from itertools import pairwise
 from math import ceil
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from ..rendering.engine import Engine, raster_image
 from .footer import CardFooter
 from .gradients import ASSETS, Gradient, pick_gradient
 
-TEMPLATES = Path(__file__).with_name("templates")
+TEMPLATES = Path(__file__).with_name("templates").resolve()
 
 
 @cache
@@ -93,8 +94,11 @@ class CardRenderer:
             stylesheet=_path(stylesheet, "css") if stylesheet else "",
         )
         root = self._engine.measure(html, width=width)
-        # shared/measure.html has one element for each block under html > body > main.
-        nodes = root.children[0].children[0].children
+        # Keep the template contract explicit. Extra wrappers must not silently
+        # make a whole column look like one item.
+        (body,) = root.children
+        (main,) = body.children
+        nodes = main.children
         if len(nodes) != len(blocks):
             raise ValueError("Each block must have a single root element")
         return [ceil(node.height) for node in nodes]
@@ -138,28 +142,34 @@ class CardRenderer:
         """Split ordered rows at complete entries. A single oversized entry fails safely."""
         yield from self.flow(items, lambda rows: self.prepare(make_body(rows), **options))
 
-    def flow(self, items, prepare):
-        """Allow a view to select its column count and heading per candidate page."""
+    def flow(self, items, prepare, *, layout_breaks=None):
+        """Search longest prefixes within each layout, from widest to narrowest.
+
+        A view can supply increasing prefix lengths at which it changes columns.
+        Adding an entry can reduce height at those boundaries, so binary search
+        is valid only between consecutive breaks.
+        """
         if not items:
             raise ValueError("No entries to draw")
-        start = 0
-        while start < len(items):
-            stop = len(items)
-            page = prepare(items[start:stop])
-            if not page.fits:
-                good, bad = start, stop
+        while items:
+            breaks = layout_breaks(items) if layout_breaks else ()
+            bounds = (1, *breaks, len(items) + 1)
+            for stop, first in pairwise(reversed(bounds)):
+                good, bad = first - 1, stop
                 while good + 1 < bad:
-                    middle = (good + bad) // 2
-                    trial = prepare(items[start:middle])
+                    # Try the entire range first so ordinary replies take one pass.
+                    middle = bad - 1 if bad == stop else (good + bad) // 2
+                    trial = prepare(items[:middle])
                     if trial.fits:
                         good, page = middle, trial
                     else:
                         bad = middle
-                if good == start:
-                    raise ValueError("Entry exceeds image size limit")
-                stop = good
-            yield self.draw(page)
-            start = stop
+                if good >= first:
+                    yield self.draw(page)
+                    items = items[good:]
+                    break
+            else:
+                raise ValueError("Entry exceeds image size limit")
 
 
 class TakumiBackend:
