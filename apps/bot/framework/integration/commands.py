@@ -96,6 +96,12 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), alias_arg
             text = event.get_plaintext()
             suggestion = suggest_subcommand(matcher.command(), result.result, text, spec, catalog.separator)
             prefix = catalog.match_prefix(text)
+            # An attached argument is part of the first token. Only echo the
+            # registered name, even when the first argument has no whitespace.
+            for alias in sorted(spec.compact_aliases, key=len, reverse=True):
+                if text.lstrip().startswith(prefix + alias):
+                    text, suggestion = prefix + alias, None
+                    break
             await reply.finish(
                 command_failure(
                     text,

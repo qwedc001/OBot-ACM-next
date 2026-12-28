@@ -85,18 +85,22 @@ class CommandSpec:
     def expand_example(self, text: str, separator: str = ".") -> str:
         return self._format_invocation(text, self.preferred_name(separator), separator)
 
+    def _declarations(self, name: str, separator: str) -> dict[str, str]:
+        # A declaration can use the local name or a dot-qualified path even
+        # when the runtime separator changes. This does not add aliases.
+        names = {*self.invocation_names(separator), self.name, self.qualified_name()}
+        shortcuts = dict(self.alias_arguments)
+        return {key.casefold(): " ".join((name, *shortcuts.get(key, ()))) for key in names}
+
     def _format_invocation(self, text: str, name: str, separator: str) -> str:
         start = "" if self.mode == MatchMode.KEYWORD else "/"
-        # Declarations may use a local name or a dot-qualified path even when
-        # the runtime separator changes; this does not register extra aliases.
-        names = {*self.invocation_names(separator), self.name, self.qualified_name()}
+        names = self._declarations(name, separator)
         for source in sorted(names, key=len, reverse=True):
             invocation = start + source
             if text[: len(invocation)].casefold() == invocation.casefold():
                 tail = text[len(invocation) :]
                 if self.mode == MatchMode.PREFIX or not tail or tail[0].isspace():
-                    fixed = dict(self.alias_arguments).get(source, ())
-                    return start + " ".join((name, *fixed)) + tail
+                    return start + names[source] + tail
         return text
 
     def display_usage(self, separator: str = ".", *, preferred: bool = False, prefix: str = "/") -> str:
@@ -105,14 +109,18 @@ class CommandSpec:
         if not self.usage:
             return start + name
 
-        # Each line is a declaration. Keep literal argument text and URLs intact.
-        def format_line(line: str) -> str:
-            formatted = self._format_invocation(line, name, separator)
-            if self.mode != MatchMode.KEYWORD and formatted.startswith("/"):
-                return prefix + formatted[1:]
-            return formatted
+        if self.mode != MatchMode.COMMAND:
+            return self._format_invocation(self.usage, name, separator)
 
-        return "".join(format_line(line) for line in re.split(r"([；\n])", self.usage))
+        # Usage can contain several inline alternatives. Restrict rewriting
+        # to known command tokens, preserving URLs, argument text and paths.
+        names = self._declarations(name, separator)
+
+        def format_token(match: re.Match[str]) -> str:
+            target = names.get(match[1].casefold())
+            return prefix + target if target else match[0]
+
+        return re.sub(r"(?<![^\s；：（])/([^\s；（）]+)", format_token, self.usage)
 
     def help_item(self, separator: str, prefix: str) -> dict:
         item = self.to_dict(separator)

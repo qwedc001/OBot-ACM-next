@@ -194,6 +194,8 @@ async def verify(root):
             await dispatch(text, None, user="operator", role="member", ordinary=True)
         for text in ("/git pull extra", "/update restore extra", "/board unbind", "/审核来只 extra"):
             await dispatch(text, None, user="operator", error="指令匹配失败")
+        await dispatch("!!评论来只PrivateText", None, error="指令匹配失败 !!评论来只")
+        assert "PrivateText" not in send.await_args.args[0]
         services.clients.reply.send_to.assert_not_awaited()
         assert not services.telemetry.counts.get("failed", 0)
         if "--details" in sys.argv:

@@ -14,6 +14,13 @@
 - `/guess`、`/1a2b` 开局或查看进度，继续猜用 `/guess 12345`，1A2B 按当局题目输入 4–6 位不同数字，例如四位局用 `/1a2b 1234`。旧方块入口现为花圃游戏，`/tt 16` 开局，`/tt 0 1` 从第一列种植。`晚安`、`睡觉`、`睡觉去了` 无前缀且仅完整匹配。需要附加参数时用 `/sleep mc` 或 `/sleep joking`。普通聊天和复读仅在平台投递相应事件时生效。
 - 语音依赖本地授权素材，音游识别需要图片和识别能力。旧版安装包入口只查版本。菜单不自动注册，命令可用性不由菜单决定。
 
+## 目录与常用参数
+
+- 帮助目录有 `cp`、`fun`、`fun.mc`、`fun.pickone`、`game`、`game.rhythm`、`info`、`maintenance`、`media`。例如 `/help text game.rhythm`。旧拼写 `/help maintainence` 仍可查询 `/help maintenance`，目录本身不能作为动作执行。
+- AtCoder 的比赛类型有 `common`、`abc`、`arc`、`agc`、`ahc`、`sp`、`all`，例如 `/atc prob abc 800` 或 `/rand atc abc 800`。
+- 评测结果用 `AC`、`WA`、`TLE`、`MLE`、`OLE`、`RE`、`CE`、`SE`、`FE`、`HKD`，也可用英文全称。旧写法 `RJ` 对应 `WA`，`TE`、`ME`、`OE` 对应各自的超限结果，`HK` 和 `HC` 对应 `HKD`。
+- `/比赛推送` 由超管管理当前会话的今日比赛订阅，`/board push` 按榜单管理权限操作。二者分开配置。
+
 ## 不再直接执行的旧操作
 
 | 旧写法 | 过渡方式与原因 |

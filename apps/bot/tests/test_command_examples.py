@@ -97,3 +97,18 @@ def test_fixed_actions_cannot_hide_behind_the_recommended_alias():
             example_alias="board",
             alias_arguments=(("board", ("unbind",)),),
         )
+
+
+def test_usage_recognizes_inline_declarations_and_preserves_other_slashes():
+    spec = CommandSpec(
+        "cp.cpc",
+        "cp",
+        "cpc",
+        "战绩",
+        aliases=("cpc",),
+        example_alias="cpc",
+        usage='/cpc <姓名>（例如：/cpc "First Last"）或 /cp.cpc team <名称> /tmp https://example.org/cpc',
+    )
+    assert spec.display_usage(":", preferred=True, prefix="!") == (
+        '!cpc <姓名>（例如：!cpc "First Last"）或 !cpc team <名称> /tmp https://example.org/cpc'
+    )
