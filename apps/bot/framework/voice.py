@@ -6,6 +6,7 @@ import wave
 from pathlib import Path
 
 SAMPLE_RATE = 24000
+FRAME_BYTES = SAMPLE_RATE * 2 // 50  # SILK consumes 20 ms of signed 16-bit mono PCM at a time.
 MAX_SECONDS = 24
 MAX_CHARS = 80
 
@@ -96,6 +97,10 @@ def synthesize(root: Path, text: str, work: Path):
             raise ValueError("Speech exceeds duration")
     if not spoken:
         raise ValueError("No speech")
+    # Resampling can leave the last frame one or two samples short. Pad the final track once.
+    pcm.extend(bytes(-len(pcm) % FRAME_BYTES))
+    if len(pcm) > MAX_SECONDS * SAMPLE_RATE * 2:
+        raise ValueError("Speech exceeds duration")
     source, output = work / "input.pcm", work / "result"
     source.write_bytes(pcm)
     pilk.encode(str(source), str(output), pcm_rate=SAMPLE_RATE, tencent=True)

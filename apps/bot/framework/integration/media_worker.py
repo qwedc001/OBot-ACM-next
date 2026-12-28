@@ -34,7 +34,11 @@ def mirror(source, destination, direction):
             raise ValueError("Image exceeds dimensions")
         loop = original.info.get("loop")
         pixels = 0
-        for frame in ImageSequence.Iterator(original):
+        # APNG can carry a static poster outside its animation timeline.
+        poster = original.format == "PNG" and original.info.get("default_image", False)
+        for index, frame in enumerate(ImageSequence.Iterator(original)):
+            if poster and index == 0:
+                continue
             pixels += frame.width * frame.height
             if len(frames) >= 96 or pixels > MAX_PIXELS or frame.size != original.size:
                 raise ValueError("Animation exceeds frame budget")

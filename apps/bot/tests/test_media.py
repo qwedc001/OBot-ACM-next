@@ -237,3 +237,40 @@ def test_qq_media_end_to_end():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "media-ok" in result.stdout
+
+
+@pytest.mark.parametrize("poster", [True, False])
+def test_apng_poster_is_not_an_animation_frame(tmp_path, poster):
+    source, dest = tmp_path / "input.png", tmp_path / "result.gif"
+    frames = [Pillow.new("RGBA", (5, 3), color) for color in ("red", "green", "blue")]
+    frames[0 if poster else 1].save(
+        source,
+        "PNG",
+        save_all=True,
+        default_image=poster,
+        append_images=frames[1 if poster else 2 :],
+        duration=[140, 220],
+        loop=3,
+    )
+    mirror(source, dest, "l")
+    with Pillow.open(dest) as result:
+        assert result.n_frames == 2 and result.info["loop"] == 3
+        for i, duration in enumerate((140, 220)):
+            result.seek(i)
+            assert result.info["duration"] == duration
+            assert result.convert("RGBA").getpixel((2, 1)) == frames[i + 1].getpixel((2, 1))
+
+
+@pytest.mark.parametrize("rate", [8000, 16000, 24000, 44100, 48000])
+@pytest.mark.parametrize("ms", [20, 200])
+def test_silk_keeps_the_last_resampled_frame(tmp_path, rate, ms):
+    pilk = pytest.importorskip("pilk")
+    from framework.voice import synthesize
+
+    source = tmp_path / "sources"
+    source.mkdir()
+    with wave.open(str(source / "ni.wav"), "wb") as out:
+        out.setparams((1, 2, rate, 0, "NONE", "test"))
+        out.writeframes(bytes(rate * ms // 1000 * 2))
+    synthesize(tmp_path, "你", tmp_path)
+    assert pilk.get_duration(str(tmp_path / "result")) == ms
