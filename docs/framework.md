@@ -186,11 +186,14 @@ HelpService 返回字符串或 tuple[Message, ...]，读取图片前校验访问
 
 `CommandSpec.menu_label` 声明菜单短说明；QQMenuClient 调用 API，MenuService 从同一 Catalog 生成模块和命令按钮。一级最多十项、名称最多十个字符，二级最多五项、名称最多十四个字符，中文按两个字符计。每模块预留“指令说明”打开 `/help text 模块`；菜单本身没有 desc 字段，完整说明和例子由权限过滤后的帮助展示。大模块拆为多个同级菜单，不静默遗漏命令；总数超过 API 容量时拒绝发布。
 
-可信服务器操作者可以运行以下 CLI。默认仅展示 everyone、当前私聊场景可用且非 hidden 的功能；`--include-admin` 会公开带权限标记的管理员入口，不是按账号隐藏。菜单点击会直接发送消息，因此只设置命令本身（优先已声明的短别名），不填入运行范例或示例参数；帮助中的范例仍按声明展示。发送后仍执行正常鉴权。
+可信服务器操作者可手动预览菜单。默认仅列出私聊可用的公开功能。`--include-admin` 向所有人展示带权限标记的管理员入口，点击只发送该指令的文字帮助请求，避免超管误点时执行更新、重启或审核。仅限群聊的功能和隐藏项不进私聊菜单。普通按钮只发送命令名，优先使用声明的短别名，不添加示例参数。发送后仍执行正常鉴权。
+
+`--list-modules` 列出各组占用的一级菜单数量。可重复指定 `--module` 精确选取路径，`/` 代表通用功能。`fun` 与 `fun.pickone` 各自独立。未指定时预览全部可用模块。模块未知、不可见或总数超限都会中止，发布时使用与预览相同的筛选参数。
 
 ```sh
-uv run python -m framework.menu
-uv run python -m framework.menu --apply
+uv run python -m framework.menu --list-modules
+uv run python -m framework.menu --module / --module cp
+uv run python -m framework.menu --module / --module cp --apply
 ```
 
 同步前备份完整菜单，未变化时不写；修改后 GET 读回比对，仅忽略 QQ 自动补充的 icon 字段。不在每次启动或重连时覆盖配置，不改指令面板或群聊菜单。默认备份在 LocalStore 的 menu-backups 目录；`--backup` 可指定路径，已有备份拒绝覆盖。修改频率上限五次/分钟，CLI 正常发布一次需 GET/PUT/GET。

@@ -11,12 +11,21 @@ import nonebot
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--apply", action="store_true")
+    action.add_argument(
+        "--list-modules", action="store_true", help="List visible groups and root item counts"
+    )
     parser.add_argument(
-        "--include-admin", action="store_true", help="Expose labelled admin entries to all users"
+        "--module", action="append", help="Select an exact module path or /, repeat as needed"
+    )
+    parser.add_argument(
+        "--include-admin", action="store_true", help="Expose labelled admin help entries to all users"
     )
     parser.add_argument("--backup", type=Path)
     args = parser.parse_args()
+    if args.list_modules and args.module:
+        parser.error("--list-modules cannot be combined with --module")
     nonebot.init(log_level="ERROR", driver="~fastapi+~httpx+~websockets")
     from nonebot.adapters.qq import Bot
     from nonebot.adapters.qq.config import Config
@@ -35,8 +44,17 @@ async def main():
     nonebot.load_from_toml(PROJECT_ROOT / "pyproject.toml")
     start = "/" if "/" in driver.config.command_start else sorted(driver.config.command_start)[0]
     try:
+        if args.list_modules:
+            sizes = services.menus.module_sizes(include_admin=args.include_admin)
+            print(json.dumps(sizes, ensure_ascii=False, indent=2))
+            return
         if not args.apply:
-            preview = services.menus.preview(include_admin=args.include_admin, command_start=start)
+            try:
+                preview = services.menus.preview(
+                    include_admin=args.include_admin, command_start=start, modules=args.module
+                )
+            except ValueError as error:
+                parser.error(str(error))
             print(json.dumps(preview, ensure_ascii=False, indent=2))
             return
         config = nonebot.get_plugin_config(Config)
@@ -48,7 +66,7 @@ async def main():
             "qq-menu" + datetime.now(UTC).strftime("-%Y%m%dT%H%M%S%fZ.json")
         )
         result = await services.menus.sync(
-            bot, backup=backup, include_admin=args.include_admin, command_start=start
+            bot, backup=backup, include_admin=args.include_admin, command_start=start, modules=args.module
         )
         print(json.dumps(result))
     finally:
