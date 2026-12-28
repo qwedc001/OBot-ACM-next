@@ -15,12 +15,12 @@ from nonebot.typing import T_State
 from nonebot.utils import flatten_exception_group
 
 from ..catalog import CommandSpec
-from ..clients.reply import DeliveryFailed, ReplyClient
+from ..clients.reply import DeliveryFailed, PassiveDelivery, ReplyClient
 from ..contracts import AccessDenied, RequestContext
 from ..runtime import Services, get_services
 from ..telemetry import CommandRun
 from .permissions import command_check
-from .platforms import make_context
+from .platforms import get_platform, make_context
 
 _STATE = "_framework_command_execution"
 _SPEC = "_framework_command_spec"
@@ -89,11 +89,22 @@ BotServices = Annotated[Services, Depends(get_services)]
 Reply = Annotated[ReplyClient, Depends(reply_client)]
 
 
-def observe_delivery(started: float, finished: float, delivered: bool) -> None:
+def observe_delivery(
+    started: float, finished: float, delivered: bool, passive: PassiveDelivery | None = None
+) -> None:
     """Optional client observer installed by integration, without handler interception."""
     services = get_services()
     if delivered:
         services.telemetry.last_sent_at = time.time()
+        if passive:
+            bot, event, message = passive
+            try:
+                scene = get_platform(bot).normalize(bot, event).scene
+            except (ValueError, NotImplementedError):
+                # An unrecognized receipt must not turn a successful send into a failure.
+                pass
+            else:
+                services.chat.remember(scene, message)
     try:
         execution = current_matcher.get().state.get(_STATE)
     except LookupError:

@@ -7,6 +7,7 @@ from nonebot.adapters import Bot, Event
 from nonebot.adapters.qq.event import (
     C2CMessageCreateEvent,
     DirectMessageCreateEvent,
+    GroupAtMessageCreateEvent,
     GroupMessageCreateEvent,
     GuildMessageEvent,
 )
@@ -97,6 +98,28 @@ class QQPlatform(Platform):
         else:
             raise ValueError("Unsupported QQ message event")
         return Incoming(identity, scene, event.id)
+
+    def sent_by_bot(self, bot: Bot, event: Event) -> bool:
+        author = event.author
+        if getattr(author, "bot", False):
+            return True
+        ids = {bot.self_id}
+        try:
+            ids.add(bot.self_info.id)
+        except RuntimeError:
+            pass
+        return author.id in ids or event.get_user_id() in ids
+
+    def has_attachment(self, event: Event) -> bool:
+        """Detect non-text payloads, even when an attachment cannot be downloaded."""
+        return bool(getattr(event, "attachments", None)) or super().has_attachment(event)
+
+    def public_group_message(self, event: Event) -> bool:
+        return (
+            isinstance(event, GroupMessageCreateEvent)
+            and not isinstance(event, GroupAtMessageCreateEvent)
+            and not event.is_tome()
+        )
 
     async def group_admin(self, bot: Bot, event: Event) -> bool:
         return bool(await (GROUP_ADMIN | GROUP_OWNER | GUILD_ADMIN | GUILD_OWNER)(bot, event))
