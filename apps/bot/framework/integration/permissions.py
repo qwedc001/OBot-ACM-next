@@ -30,6 +30,16 @@ GROUP_ADMIN = SUPERUSER | Permission(platform_group_admin)
 PERMISSIONS = {Role.EVERYONE: EVERYONE, Role.GROUP_ADMIN: GROUP_ADMIN, Role.SUPERUSER: SUPERUSER}
 
 
+def configured_grant(bot: Bot, event: Event) -> str | None:
+    """Capture only a matching native superuser entry for later revocation checks."""
+    try:
+        user_id = event.get_user_id()
+    except Exception:
+        return None
+    provider = bot.adapter.get_name().split(maxsplit=1)[0].lower()
+    return next((key for key in (f"{provider}:{user_id}", user_id) if key in bot.config.superusers), None)
+
+
 def permission_for(role: Role) -> Permission:
     return PERMISSIONS[role]
 

@@ -16,6 +16,20 @@ class User(Model):
     superuser: Mapped[bool] = mapped_column(default=False)
 
 
+class ContestPush(Model):
+    """One destination per scene. Keep the last attempt across disable/re-enable."""
+
+    __tablename__ = "bot_contest_push"
+    scene: Mapped[str] = mapped_column(primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("bot_users.id"))
+    identity_key: Mapped[str]
+    native_grant: Mapped[str | None]
+    target: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    revision: Mapped[str] = mapped_column(String(32))
+    last_day: Mapped[str | None] = mapped_column(String(10))
+    last_status: Mapped[str | None] = mapped_column(String(16))
+
+
 class PickOneContext(Model):
     """Scene-local references, stored by the existing ORM and included in backups."""
 
@@ -241,4 +255,3 @@ class CFDuel(Model):
     started_at: Mapped[float | None] = mapped_column(Float, default=None)
     finished_at: Mapped[float | None] = mapped_column(Float, default=None)
     expires_at: Mapped[float] = mapped_column(Float, index=True)
-

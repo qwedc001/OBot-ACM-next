@@ -50,8 +50,11 @@ class IdentityService(Service):
                 actual = (await session.get(Identity, identity.key)).user_id
             return Actor(actual, identity.key)
 
+    def configured_superuser(self, actor: Actor) -> bool:
+        return actor.id in self.superusers or actor.identity_key in self.superusers
+
     async def is_superuser(self, actor: Actor) -> bool:
-        if actor.id in self.superusers or actor.identity_key in self.superusers:
+        if self.configured_superuser(actor):
             return True
         async with self.session_factory() as session:
             return bool(await session.scalar(select(User.superuser).where(User.id == actor.id)))

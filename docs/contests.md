@@ -1,4 +1,4 @@
-# 比赛查询
+# 比赛查询、导入和推送
 
 所有用户均可查询。私聊直接发送指令，群聊按平台要求 @机器人；比赛列表与单场详情默认生成图片，不支持图片或渲染失败时返回文字。
 
@@ -8,11 +8,38 @@
 | `/contest today` | 与今天有时间交集的比赛 |
 | `/contest recent cf` | 仅查看 Codeforces 近日比赛 |
 | `/contest today manual` | 仅查看工作台维护的今日比赛 |
+| `/比赛 Cup 2` | 按近日列表顺序选择匹配 Cup 的第二场 |
+| `/近日比赛 "Example Round"` | 多词名称用双引号，最多列出五个候选 |
 | `/contest detail ABC` | 按名称、简称或查询标识检索详情 |
 | `/contest detail cf:1234` | 按图片中的标识精确查询 |
+| `/今日比赛 "Example Round"` | 只查询与今天有交集的同名场次 |
+| `/今日比赛 "Example Round" 2` | 查看上述候选中的第 2 场 |
 | `/help contest` | 查看当前用法 |
 
-平台参数可用 `all`、`cf`、`atc`、`nk`、`manual`，省略时为 `all`。`/比赛`、`/近日比赛`、`/最近的比赛`、`/contests` 是 `/contest` 的别名；`/今日比赛`、`/今天比赛`、`/今天的比赛`、`/今日的比赛` 直接进入今日列表，也可附平台参数。详情通过 `detail` 子指令查询，名称可含空格。
+平台参数可用 `all`、`cf`、`atc`、`nk`、`manual`，省略时为 `all`。`/比赛`、`/近日比赛`、`/最近的比赛`、`/contests` 是 `/contest` 的别名；`/今日比赛`、`/今天比赛`、`/今天的比赛`、`/今日的比赛` 直接进入今日列表，也可附平台参数。近日入口支持关键词和 1–5 的候选序号。按动作名查找比赛时用引号，例如 `/比赛 "today"`。显式 `/contest detail` 还可检索近日窗口之外的已收录场次，名称可含空格。查询标识必须精确匹配。
+
+旧版 `/今日比赛 关键词 [序号]` 会先按北京时间筛选今日场次，再匹配并展示前 5 个候选。关键词含空格时请加双引号。序号从 1 开始，每次查询都会重新计算。想稳定定位具体场次，可复制回复中的 `/今日比赛 cf:1234`。跨日检索全部已获取场次用 `/contest detail cf:1234`。
+
+## 超管操作
+
+下面的指令仅 Bot 超管可见和执行。群主和群管理员也需要 Bot 超管权限。
+
+| 指令 | 用法 |
+| --- | --- |
+| `/导入比赛 ICPC 示例赛 "Example Round" 270310130000 18000 示例大学` | 提交一场北京时间 2027 年 3 月 10 日 13 时开始、持续 5 小时的比赛 |
+| `/比赛推送 on` | 为当前会话开启每日推送，默认关闭 |
+| `/比赛推送 status` | 查看当前授权、调度任务和最近一次投递结果 |
+| `/比赛推送 off` | 关闭当前会话的推送 |
+
+`/导入比赛` 也可写作 `/contest-import`。参数依次为平台、简称、比赛名称、北京时间、时长秒数和可选补充信息。时间支持 `YYMMDDhhmmss`（年份按 20YY 处理）及 `YYYYMMDDhhmmss`，时长限 60 到 604800 秒。含空格的参数各自用双引号括起。
+
+导入结果是工作台的待审单号。管理员审核通过并下发后，比赛才进入查询与推送。平台、开始时间和名称共同标识一场比赛，重复提交、已有在途变更或待裁定冲突时会提示去工作台处理。修改与删除仍在工作台完成。
+
+`/比赛推送` 也可写作 `/contest-push`，省略操作时显示状态。仅可管理发出指令的会话。每天北京时间 09:00，调度器先核对开启者的身份绑定和当前超管权限。授权失效或身份换绑后暂停发送，现任超管可在该会话重新开启。发送每页前再次检查日期、授权和启停状态。
+
+各会话共享同一次公开查询。没有今日比赛时不发消息。来源异常时可用比赛与缺失来源一起展示。在线来源全部失败且没有今日手动比赛时，任务记录不可用并跳过发送。单个会话的主动发送受平台支持、配额和在线状态限制，失败不会阻断其余会话。
+
+系统在投递前写入会话和北京时间日期，避免并发调度、重启或同日重新开启时重发。平台未确认、部分送达或进程中断时，当天不自动重试。可用 `/今日比赛` 主动查询。
 
 ## 数据与时间
 
@@ -38,19 +65,21 @@ supplement 沿用原项目内容：Codeforces 为赛制；AtCoder 和牛客为�
 ```text
 plugins/contests.py            原生 Alconna 模板、独立 handler、有序发送
 framework/services/contests.py 聚合、缓存、手动数据读取与查询回复
+framework/services/contest_admin.py 超管鉴权、订阅、调度与主动投递
+framework/curation/contestlist/imports.py 聊天表单校验与待审提交
 framework/contests.py          比赛对象、时段筛选、详情匹配
 framework/clients/_contests.py 平台响应解析
 framework/views/contests.py    图片排版与分页
 ```
 
-线上请求复用现有三个平台 Client 和 HttpClient，包括 Codeforces API 限速；解析和模糊匹配在工作线程执行。手动数据通过 `CurationService.run` 读取，与 Dashboard 共用锁、存储和事务入口。图片使用现有 RenderClient 工作队列与资源存储，不添加数据库表、调度器或第二套存储。
+线上请求复用现有三个平台 Client 和 HttpClient，包括 Codeforces API 限速。解析和模糊匹配在工作线程执行。手动数据通过 `CurationService.run` 读取和提交，与 Dashboard 共用锁、存储和事务入口。图片使用现有 RenderClient 工作队列与资源存储。
 
-本模块只提供查询；比赛推送、订阅和聊天内维护手动比赛不在本次范围。
+定时任务复用 APScheduler，标识为 `contest.today`，时区为 `Asia/Shanghai`。ORM 迁移 `0010` 新增 `bot_contest_push` 保存按会话划分的目标、开启者与最近投递状态。降级到 `0009` 会删除该表，回滚前请备份数据库。现有审核记录与手动比赛文件不受本次迁移影响。
 
 ## 验证
 
 ```sh
-uv run --extra render pytest apps/bot/tests/test_contests.py
+uv run --locked --extra render pytest apps/bot/tests/test_contests.py apps/bot/tests/test_contest_admin.py apps/bot/tests/test_entrypoint.py
 uv run ruff check apps/bot supervisor
 ```
 

@@ -43,7 +43,7 @@ async def main():
         from sqlalchemy.util import greenlet_spawn
 
         from framework.migrate import upgrade
-        from framework.models import ContentSubmission, User
+        from framework.models import ContentSubmission, ContestPush, User
 
         async with services.session_factory() as session:
             engine = session.bind
@@ -65,6 +65,16 @@ async def main():
                 },
             )
         await upgrade()
+        with AlembicConfig() as config:
+            await greenlet_spawn(migrate.downgrade, config, "0009")
+        async with services.session_factory() as session:
+            assert (
+                await session.execute(text("SELECT version_num FROM alembic_version"))
+            ).scalar_one() == "0009"
+            assert not await session.scalar(
+                text("SELECT name FROM sqlite_master WHERE name='bot_contest_push'")
+            )
+        await upgrade()
         driver = scope["driver"]
         await driver._lifespan.startup()
         try:
@@ -77,9 +87,10 @@ async def main():
                 assert len(list(await session.scalars(select(User)))) == 1
                 assert (
                     await session.execute(text("SELECT version_num FROM alembic_version"))
-                ).scalar_one() == "0009"
+                ).scalar_one() == "0010"
 
                 assert not list(await session.scalars(select(ContentSubmission)))
+                assert not list(await session.scalars(select(ContestPush)))
         finally:
             await driver._lifespan.shutdown()
             await engine.dispose()
