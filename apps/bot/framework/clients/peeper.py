@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 from nonebot.log import logger
 
-from ..board import BoardError, hydro_host
+from ..board import BoardError, BoardRenderError, hydro_host
 from ..integration.https_tunnel import pinned_https_proxy
 from ..integration.peeper_cli import PeeperCLIError, cli_environment, cli_workspace, run_cli
 from ..integration.processes import finish_io, run_process
@@ -69,7 +69,7 @@ class PeeperClient(Client):
     async def render(self, actor, model):
         async def execute():
             if not (SOURCE / "main.py").is_file():
-                raise BoardError("榜单生成器未初始化，请联系管理员。")
+                raise BoardRenderError("榜单生成器未初始化，请联系管理员。")
             try:
                 async with cli_workspace(SOURCE, generator_config(model), model["snapshots"]) as work:
                     output, final = work / "board.png", work / "output.png"
@@ -116,7 +116,7 @@ class PeeperClient(Client):
             except (PeeperCLIError, OSError, TimeoutError) as error:
                 reason = str(error) if isinstance(error, PeeperCLIError) else type(error).__name__
                 logger.warning("Peeper CLI failed: {}", reason)
-                raise BoardError(
+                raise BoardRenderError(
                     "榜单生成器执行失败，请稍后重试；若持续失败，请管理员检查上游 CLI 的站点兼容性。"
                 ) from None
 

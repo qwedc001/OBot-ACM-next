@@ -1,14 +1,13 @@
 """Scoped board workflows and persistent one-use web binding capabilities."""
 
 import asyncio
-import difflib
 import hashlib
 import re
 import secrets
 import time
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from unicodedata import category, normalize
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -16,11 +15,16 @@ from nonebot.log import logger
 from sqlalchemy import JSON, delete, literal, null, select, update
 from sqlalchemy.dialects.sqlite import insert
 
-from ..board import BoardError, BoardUser, board_name, day_string, hydro_host, user_uid
+from ..board import BoardError, BoardRenderError, BoardUser, board_name, day_string, hydro_host, uid_string
+from ..board import name_uid as _user_uid
 from ..catalog import CommandSpec
+from ..clients.artifacts import ArtifactUnavailable
+from ..clients.jobs import QueueClosed, QueueFull
 from ..contracts import AccessDenied, Actor, Role, SceneKind
+from ..integration.peeper_cli import PeeperCLIError
 from ..messages import Image, Message, SendTarget, Text
 from ..models import BoardBindToken, BoardConfig, BoardSnapshot
+from ..views.board_user import BoardUserBackend
 from ..web_url import public_origin
 from .base import Service
 
@@ -41,45 +45,28 @@ ALIASES = {
 }
 
 
-def _user_uid(data, value):
-    """Accept a name only when all best matches identify the same user."""
+@dataclass(frozen=True)
+class UserQuery:
+    """One scoped selection survives rendering, reading, and any text fallback."""
 
-    def visible(name):
-        text = "".join(c for c in name if category(c) != "Cf" and c not in "\ufe0e\ufe0f")
-        return " ".join(normalize("NFC", text).split())
+    config: BoardConfig = field(repr=False)
+    uid: str | None
+    profile: BoardUser | None
 
-    users = defaultdict(set)
-    for rows in (data["rankings"], data["submissions"]):
-        for row in rows:
-            user = row["user"]
-            users[visible(user["name"])].add(str(user["uid"]))
-    query = visible(value)
-    if not query:
-        return None
-    # Only the official renderer knows its shortened labels and UID decorations.
-    if "…" in query or re.search(r"\(UID [^)]+\)\**$", query):
-        raise BoardError("名称带有省略号或 UID 标记，请使用 UID 查询。")
-    matches = users.get(query, set())
-    if not matches:
-        matcher = difflib.SequenceMatcher(b=query)
-        best = 0.4
-        for name, uids in users.items():
-            matcher.set_seq1(name)
-            if matcher.real_quick_ratio() < best or matcher.quick_ratio() < best:
-                continue
-            score = matcher.ratio()
-            if score > best:
-                best = score
-                matches.clear()
-            if score == best:
-                matches.update(uids)
-    if len(matches) > 1:
-        raise BoardError("名称匹配到多个用户，请使用 UID 查询。")
-    return next(iter(matches), None)
+
+def _profile_from_snapshot(data, value, uid, show_unrated):
+    if not show_unrated:
+        visible = {str(row["user"]["uid"]) for row in data["rankings"] if not row["unrated"]}
+        data = {
+            key: [row for row in data[key] if str(row["user"]["uid"]) in visible]
+            for key in ("rankings", "submissions")
+        }
+    uid = uid or _user_uid(data, value)
+    return BoardUser.from_snapshot(data, uid) if uid else None
 
 
 class BoardService(Service):
-    dependencies = ("clients.credentials", "clients.hydro", "clients.peeper", "clients.reply")
+    dependencies = ("clients.credentials", "clients.hydro", "clients.peeper", "clients.reply", "clients.renderer")
 
     @classmethod
     def build(cls, container):
@@ -90,13 +77,16 @@ class BoardService(Service):
             container.clients.hydro,
             container.clients.peeper,
             container.clients.reply,
+            container.clients.renderer,
         )
 
-    def __init__(self, session_factory, settings, credentials, hydro, peeper, reply=None):
+    def __init__(self, session_factory, settings, credentials, hydro, peeper, reply=None, renderer=None):
         self.sessions, self.settings = session_factory, settings
         self.credentials, self.hydro, self.peeper = credentials, hydro, peeper
         self._locks = defaultdict(asyncio.Lock)
-        self.reply = reply
+        self.reply, self.renderer = reply, renderer
+        if renderer is not None:
+            renderer.register("board_user", BoardUserBackend())
 
     def scope(self, context):
         return "actor:" + context.actor.id if self.private(context) else "scene:" + context.scene.key
@@ -465,78 +455,101 @@ class BoardService(Service):
         # --now, --rank and user cards refresh today from the same yesterday seed.
         zone = self.settings.obot_board_timezone
         yesterday = (datetime.now(ZoneInfo(zone)).date() - timedelta(days=1)).isoformat()
+        baseline = await self.snapshot(config, yesterday)
+        credentials = await self.credentials.decrypt(config.credentials)
+        async with self.sessions() as session:
+            self._same_config(await session.get(BoardConfig, config.id), config)
         return await self.peeper.render(
             actor,
             {
                 "name": config.name,
                 "mode": mode,
                 **query,
-                "snapshots": [await self.snapshot(config, yesterday)],
+                "snapshots": [baseline],
                 "timezone": zone,
                 "host": config.host,
-                "credentials": await self.credentials.decrypt(config.credentials),
+                "credentials": credentials,
                 "show_unrated": config.options.get("show_unrated", True),
                 "exclude_uid": config.options.get("exclude_uid", []),
                 "exclude_before": config.options.get("exclude_before", "1970-01-01"),
             },
         )
 
-    async def rank_image(self, context, limit=20, name=None):
+    async def rank_image(self, context, limit=20, name=None, *, read=False):
         if isinstance(limit, bool) or not isinstance(limit, int) or not 5 <= limit <= 100:
             raise BoardError("参数错误，请输入 [5, 100] 内的整数。")
         config = await self.choose(context, name)
         artifact = await self._live_image(context.actor, config, "rank", limit=limit)
+        result = await self.peeper.artifacts.read(context.actor, artifact.id) if read else artifact
         await self.verify(context, config)
-        return artifact
+        return result
 
-    async def user_image(self, context, kind, value, name=None):
-        if not self.private(context):
-            raise BoardError("群内仅提供公开榜单统计。")
+    async def user_query(self, context, kind, value, name=None):
+        config = await self.choose(context, name)
+        await self.verify(context, config)
         if kind not in {"id", "name"}:
             raise BoardError("用法：/board user id 用户ID 或 /board user name 用户名。")
-        if kind == "id" and not re.fullmatch(r"[0-9]{1,9}", str(value)):
-            raise BoardError("用户 ID 应为不超过 9 位的正整数。")
-        config = await self.choose(context, name)
-        artifact = await self._live_image(context.actor, config, "user", kind=kind, value=value)
+        uid = uid_string(value) if kind == "id" else None
+        if self.private(context) and uid:
+            return UserQuery(config, uid, None)
+        profile = await self._profile(config, value, uid, shared=not self.private(context))
         await self.verify(context, config)
-        return artifact
+        return UserQuery(config, profile.uid if profile else None, profile)
 
-    async def public_user(self, context, config, kind, value):
-        # Never open a privileged profile or pass it to an external card renderer.
-        await self.verify(context, config)
-        uid = None if kind == "name" else user_uid(None, kind, value)
+    async def _profile(self, config, value, uid, *, shared):
         today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
         data = (await self.snapshot(config, today))["payload"]
-        profile = await asyncio.to_thread(
-            BoardUser.lookup, data, value, uid, show_unrated=config.options.get("show_unrated", True)
+        return await asyncio.to_thread(
+            _profile_from_snapshot, data, value, uid, not shared or config.options.get("show_unrated", True)
         )
-        await self.verify(context, config)
-        return profile
 
-    async def user(self, context, kind, value, name=None):
-        config = await self.choose(context, name)
-        if not self.private(context):
-            profile = await self.public_user(context, config, kind, value)
-            return profile.text() if profile else "本群公开榜单中未找到该用户。"
-        today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
-        data = None
-        if kind == "name":
-            data = (await self.snapshot(config, today))["payload"]
-            value = await asyncio.to_thread(_user_uid, data, value)
-            if value is None:
-                return "未找到该用户。"
-        elif kind != "id":
-            raise BoardError("用法：/board user id 用户ID 或 /board user name 用户名。")
-        result = await self.hydro.user(config.host, await self.credentials.decrypt(config.credentials), value)
-        if data is None:
-            data = (await self.snapshot(config, today))["payload"]
-        await self.verify(context, config)
-        submissions = [row for row in data["submissions"] if row["user"]["uid"] == str(value)]
-        if submissions:
-            result += f"\n\n今日提交：{len(submissions)} 次\n平均分：{sum(row['score'] for row in submissions) / len(submissions):.2f}\nAC率：{sum(row['verdict'] == 'Accepted' for row in submissions) / len(submissions):.2%}"
+    async def user_image(self, context, kind, value, name=None, *, query=None):
+        query = query or await self.user_query(context, kind, value, name)
+        await self.verify(context, query.config)
+        if not query.uid:
+            raise BoardError("未找到该用户，请使用 UID 查询。")
+        if self.private(context):
+            # The local resolver has already selected the exact UID. A name
+            # must never be reinterpreted against another snapshot by the CLI.
+            artifact = await self._live_image(context.actor, query.config, "user", kind="id", value=query.uid)
         else:
-            result += "\n\n今日暂无提交。"
-        return result
+            if self.renderer is None:
+                raise BoardRenderError("群内名片暂不可用。")
+            artifact = await self.renderer.render(context.actor, "board_user", query.profile.card())
+        await self.verify(context, query.config)
+        return artifact
+
+    async def user_card(self, context, kind, value, name, query):
+        try:
+            artifact = await self.user_image(context, kind, value, name, query=query)
+            data = await self.peeper.artifacts.read(context.actor, artifact.id)
+        except (
+            BoardRenderError, PeeperCLIError, ArtifactUnavailable, ImportError, OSError, ValueError,
+            TimeoutError, QueueFull, QueueClosed,
+        ):
+            # Scope changes, access denial and cancellation must propagate.
+            await self.verify(context, query.config)
+            return None
+        await self.verify(context, query.config)
+        return Message(Text("用户资料卡"), Image(data))
+
+    async def user(self, context, kind, value, name=None, *, query=None):
+        query = query or await self.user_query(context, kind, value, name)
+        await self.verify(context, query.config)
+        if not self.private(context):
+            return query.profile.text() if query.profile else "本群公开榜单中未找到该用户。"
+        if not query.uid:
+            return "未找到该用户，请使用 UID 查询。"
+        credentials = await self.credentials.decrypt(query.config.credentials)
+        await self.verify(context, query.config)
+        result = await self.hydro.user(query.config.host, credentials, query.uid)
+        await self.verify(context, query.config)
+        if result == "未找到该用户。":
+            return result
+        profile = query.profile or await self._profile(query.config, value, query.uid, shared=False)
+        await self.verify(context, query.config)
+        stats = profile.statistics() if profile else "今日暂无提交。"
+        return f"{result}\n\n{stats}"
 
     def validate_options(self, options):
         if options is None:

@@ -11,6 +11,10 @@ class BoardError(Exception):
     pass
 
 
+class BoardRenderError(BoardError):
+    """The selected binding is valid but a renderer did not produce an image."""
+
+
 # Unicode Default_Ignorable_Code_Point. Text-only deployments do not require
 # the optional rendering packages.
 _IGNORABLE = re.compile(
@@ -24,29 +28,27 @@ def visible_name(value: str) -> str:
     return " ".join(normalize("NFC", _IGNORABLE.sub("", value)).split())
 
 
-def user_uid(data, kind, value) -> str | None:
-    if kind == "name":
-        query = visible_name(value)
-        if not query:
-            return None
-        if "…" in query or re.search(r"\(UID [^)]+\)\**$", query):
-            raise BoardError("名称带有省略号或 UID 标记，请使用 UID 查询。")
-        matches = {
-            str(row["user"]["uid"])
-            for rows in (data["rankings"], data["submissions"])
-            for row in rows
-            if visible_name(row["user"]["name"]) == query
-        }
-        if len(matches) > 1:
-            raise BoardError("名称匹配到多个用户，请使用 UID 查询。")
-        if not matches:
-            return None
-        value = matches.pop()
-    elif kind != "id":
-        raise BoardError("用法：/board user id 用户ID 或 /board user name 用户名。")
+def uid_string(value) -> str:
     if not re.fullmatch(r"[0-9]{1,9}", str(value)) or not int(value):
         raise BoardError("用户 ID 应为不超过 9 位的正整数。")
     return str(int(value))
+
+
+def name_uid(data, value) -> str | None:
+    query = visible_name(value)
+    if not query:
+        return None
+    if "…" in query or re.search(r"\(UID [^)]+\)\**$", query):
+        raise BoardError("名称带有省略号或 UID 标记，请使用 UID 查询。")
+    matches = {
+        str(row["user"]["uid"])
+        for rows in (data["rankings"], data["submissions"])
+        for row in rows
+        if visible_name(row["user"]["name"]) == query
+    }
+    if len(matches) > 1:
+        raise BoardError("名称匹配到多个用户，请使用 UID 查询。")
+    return uid_string(matches.pop()) if matches else None
 
 
 @dataclass(frozen=True)
@@ -60,17 +62,7 @@ class BoardUser:
     average: float
 
     @classmethod
-    def lookup(cls, data, value, uid, *, show_unrated):
-        if not show_unrated:
-            visible = {str(row["user"]["uid"]) for row in data["rankings"] if not row["unrated"]}
-            data = {
-                key: [row for row in data[key] if str(row["user"]["uid"]) in visible]
-                for key in ("rankings", "submissions")
-            }
-        if uid is None:
-            uid = user_uid(data, "name", value)
-        if uid is None:
-            return None
+    def from_snapshot(cls, data, uid):
         rows = [row for row in data["submissions"] if str(row["user"]["uid"]) == uid]
         user = next(
             (row["user"] for row in data["rankings"] if str(row["user"]["uid"]) == uid),
@@ -93,6 +85,17 @@ class BoardUser:
             f"今日提交：{self.submissions} 次\n平均分：{self.average:.2f}"
             f"\nAC率：{self.accepted / self.submissions:.2%}"
         )
+
+    def card(self):
+        return {
+            "name": self.name,
+            "uid": self.uid,
+            "metrics": (
+                ("提交次数", str(self.submissions)),
+                ("平均分", f"{self.average:.2f}" if self.submissions else "—"),
+                ("AC 率", f"{self.accepted / self.submissions:.2%}" if self.submissions else "—"),
+            ),
+        }
 
     def text(self):
         return f"用户 {self.name} (UID {self.uid})\n\n{self.statistics()}"

@@ -140,25 +140,56 @@ async def main():
                     messages = await request("/board today")
                     assert len(messages) == 2 and "正在" in str(messages[0])
                     assert any(part.type == "file_image" for part in messages[1])
+                with patch.object(services.boards, "user_image", AsyncMock(return_value=artifact)):
+                    messages = await request("/board user id 1 privateOJ")
+                    assert len(messages) == 2 and "正在" in str(messages[0])
+                    assert any(part.type == "file_image" for part in messages[1])
                 group_snapshot = {
                     "rankings": [{"user": {"uid": "1", "name": "Example", "register_at": 0}}],
                     "submissions": [],
                 }
                 with (
-                    patch.object(services.boards, "user_image", AsyncMock(side_effect=[artifact, group_artifact])) as card,
+                    patch.object(
+                        services.clients.renderer, "render", AsyncMock(side_effect=[group_artifact, OSError()])
+                    ) as card,
                     patch.object(services.clients.hydro, "daily", AsyncMock(return_value=group_snapshot)),
                     patch.object(services.clients.hydro, "user", AsyncMock(return_value="private")) as profile,
+                    patch.object(services.clients.peeper, "render", AsyncMock()) as external,
                 ):
-                    messages = await request("/board user id 1 privateOJ")
-                    assert len(messages) == 2 and "正在" in str(messages[0])
-                    assert any(part.type == "file_image" for part in messages[1])
-                    for query in ("id 1", "name Example"):
-                        group_messages = await request(f"/board user {query} groupOJ", group=True)
-                        assert len(group_messages) == 1 and "Example" in str(group_messages[0])
-                        assert "private" not in str(group_messages[0])
-                        assert not any(part.type == "file_image" for part in group_messages[0])
-                    card.assert_awaited_once()
+                    messages = await request("/board user id 1 groupOJ", group=True)
+                    assert len(messages) == 2 and any(part.type == "file_image" for part in messages[1])
+                    messages = await request("/board user name Example groupOJ", group=True)
+                    assert len(messages) == 2 and "Example" in str(messages[1])
+                    assert "private" not in str(messages[1])
+                    assert card.await_count == 2
+                    assert card.await_args.args[1:] == (
+                        "board_user",
+                        {"name": "Example", "uid": "1", "metrics": (("提交次数", "0"), ("平均分", "—"), ("AC 率", "—"))},
+                    )
+                    from framework.clients.reply import DeliveryFailed
+                    from framework.messages import Message
+
+                    finish = services.clients.reply.finish
+
+                    async def reject_card(content=None, **kwargs):
+                        if isinstance(content, Message):
+                            raise error
+                        return await finish(content, **kwargs)
+
+                    with patch.object(services.clients.reply, "supports", return_value=False):
+                        messages = await request("/board user id 1 groupOJ", group=True)
+                        assert len(messages) == 1 and "Example" in str(messages[0])
+                    card.side_effect = None
+                    card.return_value = group_artifact
+                    with patch.object(services.clients.reply, "finish", reject_card):
+                        for unsent in (True, False):
+                            error = DeliveryFailed()
+                            error.definitely_unsent = unsent
+                            messages = await request("/board user id 1 groupOJ", group=True)
+                            assert len(messages) == (2 if unsent else 1)
+                            assert ("Example" in str(messages[-1])) == unsent
                     profile.assert_not_awaited()
+                    external.assert_not_awaited()
                 with patch.object(services.boards, "image", AsyncMock(return_value=artifact)) as image:
                     for invocation, mode, day, verdict in [
                         ("/board today privateOJ", "now", None, "AC"),
@@ -185,12 +216,17 @@ async def main():
                     assert len(failure) == 1 and "你可能想用：" in str(failure[0])
                     assert "/board push status" in str(failure[0])
                     assert "private-config" not in str(failure[0])
-                from framework.board import BoardError
+                from framework.board import BoardRenderError
 
+                names = {
+                    "rankings": [{"user": {"uid": "2", "name": "Alice Smith", "register_at": 0}}],
+                    "submissions": [],
+                }
                 with (
+                    patch.object(services.clients.hydro, "daily", AsyncMock(return_value=names)),
                     patch.object(services.boards, "user", AsyncMock(return_value="profile")) as user,
                     patch.object(
-                        services.boards, "user_image", AsyncMock(side_effect=BoardError("no image"))
+                        services.boards, "user_image", AsyncMock(side_effect=BoardRenderError("no image"))
                     ),
                 ):
                     res = await request('/board user name "Alice Smith" privateOJ')
@@ -203,8 +239,6 @@ async def main():
                 assert "权限不足" in str((await request("/board push status", group=True))[0])
                 assert "权限不足" in str((await request("/board push test", group=True))[0])
                 assert "已开启" in str((await request("/board push on", group=True, role="admin"))[0])
-                from framework.clients.reply import DeliveryFailed
-
                 with (
                     patch.object(services.boards, "image_for_config", AsyncMock(return_value=artifact)),
                     patch.object(services.clients.artifacts, "read", AsyncMock(return_value=b"PNG")),

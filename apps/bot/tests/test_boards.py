@@ -486,7 +486,9 @@ async def test_history_follows_local_midnight_without_overfetch(database, tmp_pa
     [
         ("张三", ["张三", "张三"]),
         ("张三", ["张三", "张\u200b三"]),
-        ("Train", ["Train1", "Train2"]),
+        ("Alice", ["Alice", "Ali\u034fce"]),
+        ("Alice", ["Alice", "Ali\ufe00ce"]),
+        ("Alice", ["Alice", "Ali\u115fce"]),
         ("User (UID 6)", ["User", "Other"]),
         ("Use…r", ["User", "Other"]),
     ],
@@ -522,7 +524,7 @@ async def test_user_text_fallback_keeps_one_uid_across_multiple_labels(database,
             }
         }
     )
-    result = await boards.user(context(), "name", "Train")
+    result = await boards.user(context(), "name", "Train1")
     assert "示例选手" in result and "今日提交：1 次" in result
     assert boards.hydro.user.await_args.args[-1] == "1"
     boards.snapshot.assert_awaited_once()
@@ -538,8 +540,13 @@ async def test_live_user_card_uses_current_options_and_rejects_stale_output(data
         {"exclude_uid": [3], "exclude_before": "2025-01-01", "show_unrated": False},
     )
 
+    boards.hydro.daily.return_value = {
+        "rankings": [{"user": {"uid": "42", "name": "示例", "register_at": 0}}],
+        "submissions": [],
+    }
+
     async def reconfigure(actor, model):
-        assert model["kind"] == "name" and model["value"] == "示例"
+        assert model["kind"] == "id" and model["value"] == "42"
         assert model["exclude_uid"] == [3] and model["exclude_before"] == "2025-01-01"
         assert not model["show_unrated"]
         await boards.starred(context(), True)

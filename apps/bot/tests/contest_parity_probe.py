@@ -102,7 +102,9 @@ async def main():
                     artifact = await services.clients.artifacts.create(
                         group_actor if group else actor, b"\x89PNG\r\n\x1a\nsynthetic", "image/png"
                     )
-                    rank.return_value = artifact
+                    rank.return_value = await services.clients.artifacts.read(
+                        group_actor if group else actor, artifact.id
+                    )
                     messages = await request(invocation, group=group)
                     assert len(messages) == 2 and any(part.type == "file_image" for part in messages[-1]), (
                         messages
