@@ -10,7 +10,8 @@
  *   - 底部那行说明写清「点提交会发生什么」（新增 / 更新我上次的提交 / 撤回去）；
  *   - 没有实际改动时提交按钮是禁用的，不会提交一条「改了等于没改」的提交。
  */
-import { computed, reactive, watch } from "vue";
+import { computed } from "vue";
+import { useContestForm } from "../form";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { api } from "@/api";
 import { formatTime, renderValue, statusMeta } from "@/utils/format";
@@ -52,61 +53,8 @@ const title = computed(() => {
   return isDraft.value ? "修改待新增的比赛" : "新增比赛";
 });
 
-/**
- * 表单起点：磁盘原值 + 我自己的在途改动。
- *
- * 逐字段拆分提交之后，我可能在这场比赛上有好几条在途提交（不同字段），
- * 所以这里按字段逐条叠加；别人的在途改动不进表单。
- */
-const baseline = computed(() => {
-  const disk = props.item ?? {};
-  const base = {
-    platform: disk.platform ?? "",
-    abbr: disk.abbr ?? "",
-    name: disk.name ?? "",
-    start_time: Number(disk.start_time ?? 0),
-    duration: Number(disk.duration ?? 18000),
-    supplement: disk.supplement ?? "",
-  };
-  for (const [name, row] of myPendingByField.value) {
-    const value = pendingFieldValue(row, name);
-    if (value !== undefined)
-      base[name] =
-        name === "start_time" || name === "duration" ? Number(value) : value;
-  }
-  return base;
-});
-
-const form = reactive({
-  platform: "ICPC",
-  abbr: "",
-  name: "",
-  // el-date-picker 的 value-format="x" 给的是毫秒时间戳字符串，nil 时是 null
-  start_ms: null,
-  duration_minutes: 300,
-  supplement: "",
-  note: "",
-});
-
-function seed() {
-  // 新增时没有原值可参照，开始时间默认给「现在」
-  const startSeconds =
-    baseline.value.start_time || Math.floor(Date.now() / 1000);
-  form.platform = baseline.value.platform;
-  form.abbr = baseline.value.abbr;
-  form.name = baseline.value.name;
-  form.start_ms = startSeconds * 1000;
-  form.duration_minutes = Math.round(baseline.value.duration / 60);
-  form.supplement = baseline.value.supplement;
-  form.note = "";
-}
-
-watch(
-  () => props.modelValue,
-  (open) => {
-    if (open) seed();
-  },
-);
+const { form, payload, changes, myPendingByField, durationError, reset } =
+  useContestForm(props);
 
 /** 一个字段值在「在途改动」块里的可读形式 */
 function fieldText(name, value) {
@@ -143,45 +91,6 @@ const pendingRows = computed(() => {
     }
   }
   return rows;
-});
-
-/**
- * 我自己在这场比赛上的在途提交，按字段索引。
- *
- * 逐字段拆分之后，「我有一条在途提交」这个说法不再够用 —— 得知道是哪几个字段，
- * 才能把表单起点补成「磁盘值 + 我的在途改动」，也才能在某个字段改回原值时
- * 精确撤掉那一条（而不是把别的字段的提交一起撤了）。
- */
-const myPendingByField = computed(() => {
-  const map = new Map();
-  for (const item of props.item?.pending_changes ?? []) {
-    if (!item.mine) continue;
-    for (const name of FIELD_ORDER) {
-      if (pendingFieldValue(item, name) !== undefined) map.set(name, item);
-    }
-  }
-  return map;
-});
-
-/** 提交给后端的值（时间从毫秒换算回 Unix 秒） */
-const payload = computed(() => ({
-  platform: form.platform,
-  abbr: form.abbr.trim(),
-  name: form.name.trim(),
-  start_time: form.start_ms ? Math.floor(Number(form.start_ms) / 1000) : 0,
-  duration: Math.round(Number(form.duration_minutes) * 60),
-  supplement: form.supplement.trim(),
-}));
-
-/** 相对表单起点动过的字段（用来写底部说明，也用来判断有没有东西可提交） */
-const changes = computed(() => {
-  const base = baseline.value;
-  const value = payload.value;
-  const list = [];
-  for (const field of FIELD_ORDER) {
-    if (value[field] !== base[field]) list.push(contestFieldLabel(field));
-  }
-  return list;
 });
 
 /**
@@ -239,23 +148,6 @@ const formAtOriginal = computed(() => {
   );
 });
 
-/**
- * 还原：只把这个抽屉里的输入复位到**磁盘原值**，不动任何提交。
- *
- * 有在途提交时，复位后表单就和原值一致了 —— 这时提交会把那条在途提交撤掉
- * （见 submit），而不是提交一条没有变化的改动。和 PickOne 的图片编辑抽屉同一个行为。
- */
-function reset() {
-  const disk = props.item ?? {};
-  form.platform = disk.platform ?? "";
-  form.abbr = disk.abbr ?? "";
-  form.name = disk.name ?? "";
-  form.start_ms = Number(disk.start_time ?? 0) * 1000;
-  form.duration_minutes = Math.round(Number(disk.duration ?? 18000) / 60);
-  form.supplement = disk.supplement ?? "";
-  form.note = "";
-}
-
 /** 平台输入建议：列表里已经出现过的写法，过滤出匹配当前输入的几个 */
 function suggestPlatforms(query, callback) {
   const needle = String(query ?? "")
@@ -271,7 +163,7 @@ function suggestPlatforms(query, callback) {
 /** 起止时刻预览：时间最容易填错，直接算给用户看 */
 const preview = computed(() => {
   const start = payload.value.start_time;
-  if (!start) return "";
+  if (!start || durationError.value) return "";
   return (
     `${formatTime(start)} 开始 · 持续 ${formatDuration(payload.value.duration)}` +
     ` · ${formatTime(start + payload.value.duration)} 结束`
@@ -298,10 +190,7 @@ function validate() {
   if (!value.abbr) return "简称不能为空";
   if (!value.name) return "比赛全称不能为空";
   if (!value.start_time) return "请选择开始时间";
-  if (!value.duration) return "时长必须是正整数分钟";
-  if (value.duration < 60 || value.duration > 7 * 24 * 3600)
-    return "时长必须在 1 分钟到 7 天之间";
-  return "";
+  return durationError.value;
 }
 
 async function submit() {
@@ -424,7 +313,7 @@ async function submit() {
       </el-form-item>
 
       <el-row :gutter="12">
-        <el-col :span="14">
+        <el-col :xs="24" :span="12">
           <el-form-item label="开始时间">
             <el-date-picker
               v-model="form.start_ms"
@@ -437,13 +326,27 @@ async function submit() {
             />
           </el-form-item>
         </el-col>
-        <el-col :span="10">
+        <el-col :xs="12" :span="6">
           <el-form-item label="时长（分钟）">
             <el-input-number
               v-model="form.duration_minutes"
               :min="1"
               :max="10080"
+              :precision="0"
               :step="30"
+              controls-position="right"
+              style="width: 100%"
+              size="large"
+            />
+          </el-form-item>
+        </el-col>
+        <el-col :xs="12" :span="6">
+          <el-form-item label="时长（秒）">
+            <el-input-number
+              v-model="form.duration_seconds"
+              :min="0"
+              :max="59"
+              :precision="0"
               controls-position="right"
               style="width: 100%"
               size="large"

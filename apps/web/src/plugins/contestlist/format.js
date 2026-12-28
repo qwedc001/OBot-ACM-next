@@ -87,7 +87,7 @@ export function contestBadge(value) {
 }
 
 /**
- * 持续秒数 -> `5 小时`（整小时）/ `5 小时 30 分钟`。
+ * 以小时、分钟和秒显示时长，省略为零的单位。
  *
  * 放在本插件里而不是 `@/utils/format`：字段值在表格里占的宽度是有意义的，
  * 「18000」比「5 小时」难读得多，但只有录比赛的工具需要这个说法。
@@ -95,9 +95,14 @@ export function contestBadge(value) {
 export function formatDuration(seconds) {
   const total = Number(seconds);
   if (!Number.isFinite(total) || total <= 0) return "—";
-  const minutes = Math.round(total / 60);
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (!hours) return `${rest} 分钟`;
-  return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  return [
+    hours && `${hours} 小时`,
+    minutes && `${minutes} 分钟`,
+    rest && `${rest} 秒`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
