@@ -113,6 +113,24 @@ async def main():
                 )
                 assert post.await_count == before + 1
 
+                for order in ((True, False), (False, True)):
+                    room = f"twice-{order[0]}"
+                    await request("复读测试", "a", group=room, public=True, silent=True)
+                    await request("复读测试", "b", group=room, public=True, silent=True)
+                    before = post.await_count
+                    for public in order:
+                        await handle_event(bot, message("复读测试", "c", room, 101, public, to_me=not public))
+                    assert post.await_count == before + 1
+                # A stripped or missing URL is still an attachment, not an empty greeting.
+                for i, attachment in enumerate(
+                    ({"content_type": "image/png"}, {"content_type": "image/png", "url": ""})
+                ):
+                    group = f"empty-attachment-{i}"
+                    before = post.await_count
+                    await handle_event(bot, message("", "a", group, 201, False, attachments=[attachment]))
+                    assert post.await_count == before
+                    assert "我是 O 宝。" in await request("你是谁", group=group)
+
                 with patch.object(services.mc.rng, "random", return_value=0):
                     assert "晚安" in await request("睡觉去了", group="bed")
                     assert "睡着" in await request("/sleep mc", group="bed")

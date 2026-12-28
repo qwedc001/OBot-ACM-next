@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, Mock
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from framework.clients.reply import DeliveryFailed
-from framework.contracts import RequestContext, SceneKind, SceneRef
+from framework.contracts import RequestContext, SceneKind, SceneRef, interaction_key
 from framework.messages import Message, SendTarget
-from framework.services.chat import ChatService, interaction_key
+from framework.services.chat import ChatService
 from framework.services.mc import MCService
 
 from .conftest import ROOT, USER

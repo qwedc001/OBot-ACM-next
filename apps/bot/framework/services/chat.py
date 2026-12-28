@@ -7,7 +7,7 @@ from functools import cache
 from random import Random
 from time import monotonic
 
-from ..contracts import RequestContext, SceneKind, SceneRef
+from ..contracts import SceneKind, SceneRef
 from ..messages import Message, Text
 from .base import Service
 
@@ -27,11 +27,6 @@ _KEYWORDS = (
 )
 _DEFAULT = ("怎么啦？", "我在。", "有什么事吗？")
 MAX_TEXT = 256
-
-
-def interaction_key(ctx: RequestContext) -> tuple[SceneRef, str]:
-    shared = ctx.scene.kind in {SceneKind.GROUP, SceneKind.CHANNEL}
-    return ctx.scene, "" if shared else ctx.actor.identity_key
 
 
 def _phonetic(text: str) -> str:
@@ -65,6 +60,15 @@ class _Room:
     mimic: float = 0
     replies: deque = field(default_factory=lambda: deque(maxlen=16))
     chain: deque = field(default_factory=lambda: deque(maxlen=24))
+    answered: deque = field(default_factory=lambda: deque(maxlen=32))
+
+    def claimed(self, event_id: str) -> bool:
+        return bool(event_id) and any(saved == event_id for _, saved in self.answered)
+
+    def claim(self, event_id: str) -> None:
+        # Reserve before awaiting the sender. A failed post may have reached the platform.
+        if event_id:
+            self.answered.append((self.seen, event_id))
 
 
 class ChatService(Service):
@@ -92,13 +96,16 @@ class ChatService(Service):
             room.replies.popleft()
         while room.chain and room.chain[0][0] <= now - 60:
             room.chain.popleft()
+        while room.answered and room.answered[0][0] <= now - 120:
+            room.answered.popleft()
         return room
 
-    def allow_addressed(self, key: tuple[SceneRef, str]) -> bool:
+    def allow_addressed(self, key: tuple[SceneRef, str], event_id: str = "") -> bool:
         now = self.clock()
         room = self._room(key, now)
-        if room.addressed > now:
+        if room.addressed > now or room.claimed(event_id):
             return False
+        room.claim(event_id)
         room.addressed = now + 10
         return True
 
@@ -115,7 +122,7 @@ class ChatService(Service):
             now = self.clock()
             self._room((scene, ""), now).replies.append((now, hash(text)))
 
-    def repeat(self, scene: SceneRef, author: str, text: str) -> str | None:
+    def repeat(self, scene: SceneRef, author: str, text: str, event_id: str = "") -> str | None:
         if scene.kind != SceneKind.GROUP or scene.key in self.excluded or len(text) > MAX_TEXT:
             return None
         text = " ".join(text.split())
@@ -123,9 +130,12 @@ class ChatService(Service):
             return None
         now, digest = self.clock(), hash(text)
         room = self._room((scene, ""), now)
+        if room.claimed(event_id):
+            return None
         if any(previous == digest for _, previous in room.replies):
             room.chain.clear()
             if room.mimic <= now:
+                room.claim(event_id)
                 room.mimic = now + 60
                 return self.rng.choice(("刚才那句是我说的呀。", "这回轮到你学我了？"))
             return None
@@ -138,6 +148,7 @@ class ChatService(Service):
             and len({entry[1] for entry in room.chain}) >= 2
         ):
             room.chain.clear()
+            room.claim(event_id)
             room.broken = now + 30
             return self.rng.choice(("打断一下。", "这一句已经听过啦。"))
         return None

@@ -10,10 +10,10 @@ from nonebot.plugin import PluginMetadata
 from nonebot.typing import T_State
 
 from framework.catalog import CommandDirectory, CommandSpec, catalog
+from framework.contracts import interaction_key
 from framework.integration.command_context import COMMAND_MATCHES, BotServices, CommandContext, Reply
 from framework.integration.commands import supported_message, template_command
 from framework.integration.platforms import get_platform, make_context
-from framework.services.chat import interaction_key
 
 __plugin_meta__ = PluginMetadata(
     name="聊天互动",
@@ -147,7 +147,7 @@ async def ordinary(bot: Bot, event: Event, state: T_State):
     starts = get_driver().config.command_start
     if any(prefix and text.startswith(prefix) for prefix in starts):
         return False
-    if not text and any(not part.is_text() for part in event.get_message()):
+    if not text and get_platform(bot).has_attachment(event):
         return False
     return event.is_tome() or get_platform(bot).public_group_message(event)
 
@@ -163,7 +163,7 @@ chat = on_message(rule=ordinary, priority=990, block=False)
 @goodnight.handle()
 async def say_goodnight(bot: Bot, event: Event, services: BotServices, reply: Reply):
     context = await make_context(services, bot, event)
-    if services.chat.allow_addressed(interaction_key(context)):
+    if services.chat.allow_addressed(interaction_key(context), context.event_id):
         await send_sleep(bot, context, services, reply)
 
 
@@ -172,9 +172,9 @@ async def chat_text(bot: Bot, event: Event, services: BotServices, reply: Reply)
     text = event.get_plaintext().strip()
     if event.is_tome():
         context = await make_context(services, bot, event)
-        if services.chat.allow_addressed(interaction_key(context)):
+        if services.chat.allow_addressed(interaction_key(context), context.event_id):
             await reply.finish(await services.chat.keyword(text))
         return
     incoming = get_platform(bot).normalize(bot, event)
-    if result := services.chat.repeat(incoming.scene, incoming.identity.key, text):
+    if result := services.chat.repeat(incoming.scene, incoming.identity.key, text, incoming.event_id):
         await reply.finish(result, at_sender=False)

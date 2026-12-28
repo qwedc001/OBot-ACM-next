@@ -47,6 +47,10 @@ class Platform(ABC):
     def sent_by_bot(self, bot: Bot, event: Event) -> bool:
         return event.get_user_id() == bot.self_id
 
+    def has_attachment(self, event: Event) -> bool:
+        """Detect non-text payloads, even when an attachment cannot be downloaded."""
+        return any(not part.is_text() for part in event.get_message())
+
     def public_group_message(self, event: Event) -> bool:
         """Only adapters with ordinary, non-addressed group events opt in."""
         return False

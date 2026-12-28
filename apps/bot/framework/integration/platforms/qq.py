@@ -110,6 +110,10 @@ class QQPlatform(Platform):
             pass
         return author.id in ids or event.get_user_id() in ids
 
+    def has_attachment(self, event: Event) -> bool:
+        """Detect non-text payloads, even when an attachment cannot be downloaded."""
+        return bool(getattr(event, "attachments", None)) or super().has_attachment(event)
+
     def public_group_message(self, event: Event) -> bool:
         return (
             isinstance(event, GroupMessageCreateEvent)

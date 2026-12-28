@@ -13,10 +13,9 @@ from apscheduler.jobstores.base import JobLookupError
 from nonebot.log import logger
 
 from ..clients.reply import DeliveryFailed, ReplyClient
-from ..contracts import SceneRef
+from ..contracts import SceneRef, interaction_key
 from ..messages import SendTarget
 from .base import Service
-from .chat import interaction_key
 
 _EFFECTS = (
     ("轻盈", "脚步轻得像踩在云上。"),
