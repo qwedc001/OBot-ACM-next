@@ -161,7 +161,7 @@ async def test_empty_partial_unavailable_and_manual_survival(admin):
     assert await admin.daily() == "unavailable"
     listing = "".join(await contests.listing(ADMIN, today=True, image_available=False))
     assert "在线比赛来源均不可用" in listing and "private error" not in listing
-    assert "均不可用" in "".join(await contests.detail(ADMIN, "Example", today=True, position=1))
+    assert "均不可用" in "".join(await contests.detail(ADMIN, "Example", window="today", position=1))
     contests.clients["cf"].contests.side_effect = None
     contests.clients["cf"].contests.return_value = ()
     assert await admin.daily() == "partial"
@@ -274,10 +274,15 @@ async def test_today_filters_overlaps_before_selecting_same_name(admin):
     async def detail(query=SAMPLE.name, **kwargs):
         return "".join(await contests.detail(ADMIN, query, image_available=False, **kwargs))
 
-    choices = await detail(today=True)
+    choices = await detail(window="today")
     assert "/今日比赛 cf:1" in choices and "/今日比赛 cf:2" in choices
     assert "cf:3" not in choices and "cf:4" not in choices
-    assert "cf:2" in await detail(today=True, position=2)
-    assert "序号" in await detail(today=True, position=3)
+    assert "cf:2" in await detail(window="today", position=2)
+    assert "序号" in await detail(window="today", position=3)
     assert "cf:3" in await detail("cf:3")
-    assert "cf:3" not in await detail("cf:3", today=True)
+    assert "cf:3" not in await detail("cf:3", window="today")
+    # An adjacent ID and a similar name cannot substitute for a contest outside this window.
+    similar = replace(SAMPLE, name="cf:3", key="cf:30", abbr="CF3")
+    contests.collect.return_value = ContestSnapshot((similar, tomorrow), (), NOW)
+    assert "未找到" in await detail("cf:3", window="today")
+    assert "cf:30" in await detail("CF:30", window="today")

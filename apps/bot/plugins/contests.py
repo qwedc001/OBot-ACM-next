@@ -32,12 +32,14 @@ contests = template_command(
         summary="查询今日、近日比赛或单场详情，默认返回图片",
         aliases=("contest", "contests", "比赛", "近日比赛", "最近的比赛"),
         example_alias="contest",
-        usage="/contest [recent|today|detail] [参数]",
-        examples=("/contest", "/contest today", "/contest recent cf", "/contest detail ABC"),
+        usage="/contest [recent|today|detail] [参数] 或 /contest <关键词> [序号]",
+        examples=("/contest", "/contest today", "/contest recent cf", "/contest detail ABC", "/比赛 Cup 2"),
     ),
+    Args["keyword?", str]["position?", str],
     Subcommand("recent", Args["source", Source, "all"]),
     Subcommand("today", Args["source", Source, "all"]),
-    Subcommand("detail", Args["query", MultiVar(str)]),
+    Subcommand("detail", Args["query", str]["rest", MultiVar(str, "*")]),
+    quoted_action="detail",
     priority=10,
     block=True,
 )
@@ -102,8 +104,33 @@ async def send_list(bot, context, services, reply, *, today=False, source="all")
     await reply.finish()
 
 
+async def send_match(bot, context, services, reply, keyword, position, *, window):
+    if position is not None and position not in {"1", "2", "3", "4", "5"}:
+        await reply.finish("请输入 1–5 的候选序号，多词比赛名请用双引号括起。")
+    messages = await services.contests.detail(
+        context,
+        keyword,
+        window=window,
+        position=int(position) if position else None,
+        image_available=reply.supports(bot.adapter.get_name(), Image),
+    )
+    for message in messages:
+        await reply.send(message)
+    await reply.finish()
+
+
 @contests.assign("$main")
-async def handle_contests(bot: Bot, context: CommandContext, services: BotServices, reply: Reply):
+async def handle_contests(
+    bot: Bot,
+    context: CommandContext,
+    services: BotServices,
+    reply: Reply,
+    keyword: str | None = None,
+    position: str | None = None,
+):
+    if keyword is not None:
+        await send_match(bot, context, services, reply, keyword, position, window="recent")
+        return
     await send_list(bot, context, services, reply)
 
 
@@ -133,26 +160,25 @@ async def handle_today_alias(
     if position is None and (query == "all" or query in SOURCES):
         await send_list(bot, context, services, reply, today=True, source=query)
         return
-    if position is not None and position not in {"1", "2", "3", "4", "5"}:
-        await reply.finish("请输入 1–5 的候选序号，多词比赛名请用双引号括起。")
-    messages = await services.contests.detail(
-        context,
-        query,
-        today=True,
-        position=int(position) if position else None,
-        image_available=reply.supports(bot.adapter.get_name(), Image),
-    )
-    for message in messages:
-        await reply.send(message)
-    await reply.finish()
+    await send_match(bot, context, services, reply, query, position, window="today")
 
 
 @contests.assign("detail")
 async def handle_detail(
-    bot: Bot, context: CommandContext, services: BotServices, reply: Reply, query: tuple[str, ...]
+    bot: Bot,
+    event: Event,
+    context: CommandContext,
+    services: BotServices,
+    reply: Reply,
+    query: str,
+    rest: tuple[str, ...] = (),
 ):
+    original = event.get_plaintext().split(maxsplit=1)
+    if len(original) == 2 and original[1].startswith(('"', "'")):
+        await send_match(bot, context, services, reply, query, " ".join(rest) or None, window="recent")
+        return
     messages = await services.contests.detail(
-        context, " ".join(query), image_available=reply.supports(bot.adapter.get_name(), Image)
+        context, " ".join((query, *rest)), image_available=reply.supports(bot.adapter.get_name(), Image)
     )
     for message in messages:
         await reply.send(message)

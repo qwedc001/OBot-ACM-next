@@ -92,12 +92,27 @@ async def main():
                     detail.assert_awaited_with(ANY, "Example Round", image_available=True)
                     assert await request('/今日比赛 "Example Round" 2', role) == ["detail result"]
                     detail.assert_awaited_with(
-                        ANY, "Example Round", today=True, position=2, image_available=True
+                        ANY, "Example Round", window="today", position=2, image_available=True
                     )
                     before = detail.await_count
                     assert "序号" in "".join(await request("/今日比赛 CF1 6", role))
                     assert detail.await_count == before
-                    for suffix in (" todya", " today other", " recent cf extra", " detail"):
+                    for name in ("contest", "contests", "比赛", "近日比赛", "最近的比赛", "cp.contest"):
+                        assert await request(f"/{name} Cup 2", role) == ["detail result"]
+                        detail.assert_awaited_with(
+                            ANY, "Cup", window="recent", position=2, image_available=True
+                        )
+                    for word in ("today", "recent", "detail", "Example Round", "Cup 2"):
+                        assert await request(f'/contest detail "{word}"', role) == ["detail result"]
+                        detail.assert_awaited_with(ANY, word, image_available=True)
+                        assert await request(f'/比赛 "{word}" 2', role) == ["detail result"]
+                        detail.assert_awaited_with(
+                            ANY, word, window="recent", position=2, image_available=True
+                        )
+                    before = detail.await_count
+                    assert "序号" in "".join(await request("/比赛 Cup 6", role))
+                    assert detail.await_count == before
+                    for suffix in (" today other", " recent cf extra", " detail"):
                         before = query.await_count, detail.await_count
                         replies = await request("/contest" + suffix, role)
                         assert len(replies) == 1 and "指令匹配失败" in replies[0]

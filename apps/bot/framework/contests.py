@@ -115,7 +115,10 @@ def search_contests(contests, query):
         return (), False
     items = tuple({c.key: c for c in contests}.values())
     exact = tuple(c for c in items if normalize(c.key) == query)
-    if exact:
+    prefix, separator, identifier = query.partition(":")
+    if exact or (
+        separator and prefix in SOURCES and identifier and not any(ch.isspace() for ch in identifier)
+    ):
         return exact, False
 
     def fields(c):

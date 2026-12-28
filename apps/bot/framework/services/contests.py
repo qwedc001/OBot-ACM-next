@@ -4,6 +4,7 @@ import asyncio
 import logging
 from dataclasses import asdict, dataclass
 from time import time
+from typing import Literal
 
 from ..clients._cache import AsyncCache
 from ..clients.http import UpstreamError
@@ -151,11 +152,21 @@ class ContestsService(Service):
             logger.warning("Contest image unavailable")
             return text_chunks(fallback + "\n图片暂不可用，已返回文字内容。")
 
-    async def detail(self, context, query, *, image_available=True, today=False, position=None):
+    async def detail(
+        self,
+        context,
+        query,
+        *,
+        image_available=True,
+        window: Literal["recent", "today"] | None = None,
+        position=None,
+    ):
         if not query.strip() or len(query) > 160:
             return ("请输入不超过 160 字的比赛名称、简称或查询标识。",)
         snapshot = await self.collect()
-        items = select_contests(snapshot.items, snapshot.now, today=True) if today else snapshot.items
+        items = snapshot.items
+        if window:
+            items = select_contests(items, snapshot.now, today=window == "today")
         candidates, fuzzy = await asyncio.to_thread(search_contests, items, query)
         if position is not None and candidates:
             if not 1 <= position <= min(len(candidates), 5):
@@ -168,7 +179,7 @@ class ContestsService(Service):
         elif len(candidates) == 1:
             text = ("近似匹配：\n" if fuzzy else "") + candidates[0].text(snapshot.now)
         else:
-            prefix = "/今日比赛" if today else "/contest detail"
+            prefix = "/今日比赛" if window == "today" else "/contest detail"
             text = "找到多个相近比赛，请用查询标识选择：\n" + "\n\n".join(
                 f"{i}. {c.name} · {format_time(c.start)}\n{prefix} {c.key}"
                 for i, c in enumerate(candidates[:5], 1)
