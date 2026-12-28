@@ -10,11 +10,10 @@ from nonebot.plugin import PluginMetadata
 
 from framework.board import BoardError
 from framework.catalog import CommandDirectory, CommandSpec, catalog
+from framework.clients.artifacts import ArtifactUnavailable
 from framework.clients.jobs import QueueClosed, QueueFull
-from framework.contracts import SceneKind
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
-from framework.integration.peeper_cli import PeeperCLIError
 from framework.integration.platforms import get_platform
 from framework.messages import Image, Message, Text
 from framework.responses import text_chunks
@@ -44,6 +43,7 @@ board = template_command(
     Subcommand("unbind", Args["name", str]),
     Subcommand("list"),
     Subcommand("version"),
+    Subcommand("rank", Args["limit", str, "20"]["name", str, None]),
     Subcommand(
         "push", *(Subcommand(action, Args["name", str, None]) for action in ("on", "off", "status", "test"))
     ),
@@ -72,7 +72,7 @@ def board_errors(handler):
             await handler(*args, **kwargs)
         except BoardError as error:
             await reply.finish(str(error))
-        except (TimeoutError, QueueFull, QueueClosed):
+        except (TimeoutError, QueueFull, QueueClosed, ArtifactUnavailable):
             await reply.finish("榜单服务繁忙或查询超时，请稍后重试。")
         except NotImplementedError:
             await reply.finish("当前平台不支持榜单定时推送。")
@@ -93,6 +93,7 @@ async def handle_board_help(context: CommandContext, services: BotServices, repl
         "/board user id <用户ID> [配置名] — 按 ID 查询用户",
         "/board user name <用户名> [配置名] — 按用户名查询用户",
         "/board version — 查看生成器版本",
+        "/board rank [人数 [配置名]] — 过题数排名，默认 20 人，范围 5–100",
     ]
     if await services.boards.can_manage(context):
         lines.extend(
@@ -199,10 +200,8 @@ async def send_board(bot, context, services, reply, mode, name=None, *, day=None
     if not reply.supports(bot.adapter.get_name(), Image):
         raise BoardError("当前平台不支持图片榜单。")
     await reply.send("正在获取榜单并生成图片，请稍候。")
-    artifact = await services.boards.image(context, mode, name, day=day, verdict=verdict)
-    await reply.finish(
-        Message(Text("训练榜单"), Image(await services.clients.artifacts.read(context.actor, artifact.id)))
-    )
+    data = await services.boards.image_bytes(context, mode, name, day=day, verdict=verdict)
+    await reply.finish(Message(Text("训练榜单"), Image(data)))
 
 
 @board.assign("today")
@@ -243,19 +242,23 @@ async def handle_board_verdict(
 
 
 async def send_user(bot, context, services, reply, kind, value, name):
-    if reply.supports(bot.adapter.get_name(), Image):
-        try:
-            await reply.send("正在获取用户资料并生成名片，请稍候。")
-            artifact = await services.boards.user_image(context, kind, value, name)
-            await reply.finish(
-                Message(
-                    Text("用户资料卡"),
-                    Image(await services.clients.artifacts.read(context.actor, artifact.id)),
-                )
-            )
-        except (BoardError, PeeperCLIError, OSError, ValueError, TimeoutError, QueueFull, QueueClosed):
-            pass
-    for chunk in text_chunks(await services.boards.user(context, kind, value, name)):
+    from framework.clients.reply import DeliveryFailed
+
+    boards = services.boards
+    query = await boards.user_query(context, kind, value, name)
+    if query.uid and reply.supports(bot.adapter.get_name(), Image):
+        await reply.send("正在获取用户资料并生成名片，请稍候。")
+        card = await boards.user_card(context, kind, value, name, query)
+        if card is not None:
+            try:
+                await reply.finish(card)
+                return
+            except DeliveryFailed as error:
+                if not getattr(error, "definitely_unsent", False):
+                    raise
+    text = await boards.user(context, kind, value, name, query=query)
+    for chunk in text_chunks(text):
+        await boards.verify(context, query.config)
         await reply.send(chunk)
     await reply.finish()
 
@@ -279,3 +282,47 @@ async def handle_board_user_name(
     name: str | None = None,
 ):
     await send_user(bot, context, services, reply, "name", username, name)
+
+
+async def send_rank(bot, context, services, reply, limit="20", name=None):
+    # Consume the first token as text: Alconna may skip a defaulted int and
+    # misinterpret a malformed limit as the optional configuration name.
+    try:
+        limit = int(limit)
+    except (ValueError, TypeError):
+        raise BoardError("参数错误，请输入 [5, 100] 内的整数。") from None
+    if not 5 <= limit <= 100:
+        raise BoardError("参数错误，请输入 [5, 100] 内的整数。")
+    if not reply.supports(bot.adapter.get_name(), Image):
+        raise BoardError("当前平台不支持图片榜单。")
+    await reply.send("正在获取过题数排名并生成图片，请稍候。")
+    data = await services.boards.rank_image(context, limit, name, read=True)
+    await reply.finish(Message(Text(f"题数排名前 {limit} 名"), Image(data)))
+
+
+@board.assign("rank")
+@board_errors
+async def handle_board_rank(
+    bot: Bot, context: CommandContext, services: BotServices, reply: Reply,
+    limit: str = "20", name: str | None = None,
+):
+    await send_rank(bot, context, services, reply, limit, name)
+
+
+rank_command = template_command(
+    CommandSpec(
+        id="cp.rank", plugin_id="cp", name="rank", aliases=("题数排名",), example_alias="题数排名",
+        summary="查询训练榜单过题数排名（同 /board rank）", usage="/题数排名 [人数 [配置名]]",
+        examples=("/题数排名", "/题数排名 20"),
+    ),
+    Args["limit", str, "20"]["name", str, None], priority=10, block=True,
+)
+
+
+@rank_command.assign("$main")
+@board_errors
+async def handle_rank(
+    bot: Bot, context: CommandContext, services: BotServices, reply: Reply,
+    limit: str = "20", name: str | None = None,
+):
+    await send_rank(bot, context, services, reply, limit, name)

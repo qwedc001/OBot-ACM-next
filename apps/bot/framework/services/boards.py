@@ -1,29 +1,35 @@
 """Scoped board workflows and persistent one-use web binding capabilities."""
 
 import asyncio
-import difflib
 import hashlib
 import re
 import secrets
 import time
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from nonebot.log import logger
-from sqlalchemy import delete, select, update
+from sqlalchemy import JSON, delete, literal, null, select, update
 from sqlalchemy.dialects.sqlite import insert
 
-from ..board import BoardError, board_name, day_string, hydro_host
+from ..board import BoardError, BoardRenderError, BoardUser, board_name, day_string, hydro_host, uid_string
+from ..board import name_uid as _user_uid
 from ..catalog import CommandSpec
+from ..clients.artifacts import ArtifactUnavailable
+from ..clients.jobs import QueueClosed, QueueFull
 from ..contracts import AccessDenied, Actor, Role, SceneKind
+from ..integration.peeper_cli import PeeperCLIError
 from ..messages import Image, Message, SendTarget, Text
 from ..models import BoardBindToken, BoardConfig, BoardSnapshot
+from ..views.board_user import BoardUserBackend
 from ..web_url import public_origin
 from .base import Service
 
 PRIVATE = {SceneKind.C2C, SceneKind.DIRECT, SceneKind.WEB}
+READ = CommandSpec("cp.board", "cp", "board", "查询训练榜单")
 MANAGE = CommandSpec("board.manage", "board", "manage", "管理本群榜单配置", permission=Role.GROUP_ADMIN)
 ALIASES = {
     "AC": "Accepted",
@@ -39,8 +45,28 @@ ALIASES = {
 }
 
 
+@dataclass(frozen=True)
+class UserQuery:
+    """One scoped selection survives rendering, reading, and any text fallback."""
+
+    config: BoardConfig = field(repr=False)
+    uid: str | None
+    profile: BoardUser | None
+
+
+def _profile_from_snapshot(data, value, uid, show_unrated):
+    if not show_unrated:
+        visible = {str(row["user"]["uid"]) for row in data["rankings"] if not row["unrated"]}
+        data = {
+            key: [row for row in data[key] if str(row["user"]["uid"]) in visible]
+            for key in ("rankings", "submissions")
+        }
+    uid = uid or _user_uid(data, value)
+    return BoardUser.from_snapshot(data, uid) if uid else None
+
+
 class BoardService(Service):
-    dependencies = ("clients.credentials", "clients.hydro", "clients.peeper", "clients.reply")
+    dependencies = ("clients.credentials", "clients.hydro", "clients.peeper", "clients.reply", "clients.renderer")
 
     @classmethod
     def build(cls, container):
@@ -51,19 +77,44 @@ class BoardService(Service):
             container.clients.hydro,
             container.clients.peeper,
             container.clients.reply,
+            container.clients.renderer,
         )
 
-    def __init__(self, session_factory, settings, credentials, hydro, peeper, reply=None):
+    def __init__(self, session_factory, settings, credentials, hydro, peeper, reply=None, renderer=None):
         self.sessions, self.settings = session_factory, settings
         self.credentials, self.hydro, self.peeper = credentials, hydro, peeper
         self._locks = defaultdict(asyncio.Lock)
-        self.reply = reply
+        self.reply, self.renderer = reply, renderer
+        if renderer is not None:
+            renderer.register("board_user", BoardUserBackend())
 
     def scope(self, context):
-        return "actor:" + context.actor.id if context.scene.kind in PRIVATE else "scene:" + context.scene.key
+        return "actor:" + context.actor.id if self.private(context) else "scene:" + context.scene.key
+
+    @staticmethod
+    def private(context):
+        return context.scene.kind in PRIVATE
+
+    async def verify(self, context, config):
+        if context.command_allowed is None or not await context.command_allowed(READ):
+            raise AccessDenied("Board access expired")
+        current = await self.choose(context, config.name)
+        self._same_config(current, config)
+
+    @staticmethod
+    def _same_config(current, config):
+        if (
+            current is None
+            or current.id != config.id
+            or current.scope != config.scope
+            or current.revision != config.revision
+            or current.host != config.host
+            or current.options != config.options
+        ):
+            raise BoardError("配置已改变，请重新查询榜单。")
 
     async def can_manage(self, context):
-        return context.scene.kind in PRIVATE or bool(
+        return self.private(context) or bool(
             context.command_allowed and await context.command_allowed(MANAGE)
         )
 
@@ -159,11 +210,20 @@ class BoardService(Service):
                 await self.hydro.validate(host, values)
                 encrypted = await self.credentials.encrypt(values)
             async with self.sessions() as session, session.begin():
-                row = await session.get(BoardBindToken, digest)
-                if row.used or row.claim != claim or row.expires_at <= time.time():
+                row = await session.scalar(
+                    update(BoardBindToken)
+                    .where(
+                        BoardBindToken.digest == digest,
+                        BoardBindToken.used.is_(False),
+                        BoardBindToken.claim == claim,
+                        BoardBindToken.expires_at > time.time(),
+                    )
+                    .values(used=True, claim=None)
+                    .returning(BoardBindToken)
+                )
+                if row is None:
                     raise BoardError("绑定链接已失效，请重新获取链接。")
                 pending = {"host": host, "credentials": encrypted, "options": options}
-                row.used, row.claim = True, None
                 group = row.scope.startswith("scene:")
                 if group:
                     row.pending = pending
@@ -186,7 +246,7 @@ class BoardService(Service):
             raise
 
     async def _commit(self, session, row, pending):
-        await session.execute(
+        config_id = await session.scalar(
             insert(BoardConfig)
             .values(
                 id=uuid4().hex,
@@ -208,9 +268,13 @@ class BoardService(Service):
                     "options": pending["options"],
                     "revision": uuid4().hex,
                     "updated_at": time.time(),
+                    "push_target": null(),
                 },
             )
+            .returning(BoardConfig.id)
         )
+        # A replacement binding has its own history and must opt in to push.
+        await session.execute(delete(BoardSnapshot).where(BoardSnapshot.config_id == config_id))
         row.pending = None
 
     async def confirm(self, context, name):
@@ -230,6 +294,7 @@ class BoardService(Service):
             if row is None or not row.pending:
                 raise BoardError("没有由你发起且尚未过期的待确认配置。")
             pending = row.pending
+            await self.require_manage(context)
             result = await session.execute(
                 update(BoardBindToken)
                 .where(
@@ -273,9 +338,14 @@ class BoardService(Service):
     async def unbind(self, context, name):
         await self.require_manage(context)
         config = await self.choose(context, name)
+        await self.require_manage(context)
         async with self.sessions() as session, session.begin():
             await session.execute(delete(BoardSnapshot).where(BoardSnapshot.config_id == config.id))
-            await session.execute(delete(BoardConfig).where(BoardConfig.id == config.id))
+            deleted = await session.execute(
+                delete(BoardConfig).where(BoardConfig.id == config.id, BoardConfig.revision == config.revision)
+            )
+            if not deleted.rowcount:
+                raise BoardError("配置已改变，请重新确认解绑。")
             await session.execute(
                 update(BoardBindToken)
                 .where(BoardBindToken.scope == config.scope, BoardBindToken.name == config.name)
@@ -286,6 +356,7 @@ class BoardService(Service):
     async def snapshot(self, config, day, *, historical=False, force=False):
         async with self._locks[config.id]:
             async with self.sessions() as session:
+                self._same_config(await session.get(BoardConfig, config.id), config)
                 row = await session.scalar(
                     select(BoardSnapshot).where(
                         BoardSnapshot.config_id == config.id,
@@ -293,14 +364,16 @@ class BoardService(Service):
                         BoardSnapshot.revision == config.revision,
                     )
                 )
-                today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
-                if row and not force and (day != today or row.captured_at > time.time() - 30):
+                today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date()
+                if day > today.isoformat():
+                    raise BoardError("不能查询未来日期的榜单。")
+                if row and not force and (day != today.isoformat() or row.captured_at > time.time() - 30):
                     return {
                         "day": row.day,
                         "captured_at": row.captured_at,
                         "payload": self.apply_options(row.payload, config.options),
                     }
-                if historical:
+                if historical or day < (today - timedelta(days=1)).isoformat():
                     raise BoardError("没有该日期的有效榜单缓存，历史记录从绑定后开始积累。")
             values = await self.credentials.decrypt(config.credentials)
             payload = await self.hydro.daily(
@@ -309,110 +382,174 @@ class BoardService(Service):
             payload = self.apply_options(payload, config.options)
             captured_at = time.time()
             async with self.sessions() as session, session.begin():
-                current = await session.get(BoardConfig, config.id)
-                if current is None or current.revision != config.revision:
-                    raise BoardError("配置已改变，请重新查询榜单。")
-                await session.execute(
+                # Check the binding and publish in one statement. An older
+                # request must never overwrite a replacement binding's cache.
+                source = select(
+                    literal(uuid4().hex), BoardConfig.id, literal(day), BoardConfig.revision,
+                    literal(captured_at), literal(payload, type_=JSON),
+                ).where(
+                    BoardConfig.id == config.id,
+                    BoardConfig.revision == config.revision,
+                    BoardConfig.options == config.options,
+                )
+                saved = await session.execute(
                     insert(BoardSnapshot)
-                    .values(
-                        id=uuid4().hex,
-                        config_id=config.id,
-                        day=day,
-                        revision=config.revision,
-                        captured_at=captured_at,
-                        payload=payload,
-                    )
+                    .from_select(["id", "config_id", "day", "revision", "captured_at", "payload"], source)
                     .on_conflict_do_update(
                         index_elements=[BoardSnapshot.config_id, BoardSnapshot.day],
                         set_={"revision": config.revision, "captured_at": captured_at, "payload": payload},
                     )
                 )
+                if not saved.rowcount:
+                    raise BoardError("配置已改变，请重新查询榜单。")
             return {"day": day, "captured_at": captured_at, "payload": payload}
 
     async def image(self, context, mode, name=None, *, day=None, verdict="AC"):
         config = await self.choose(context, name)
         artifact = await self.image_for_config(context.actor, config, mode, day=day, verdict=verdict)
-        latest = await self.choose(context, name)
-        if latest.id != config.id or latest.revision != config.revision or latest.options != config.options:
-            raise BoardError("配置已改变，请重新查询榜单。")
+        await self.verify(context, config)
         return artifact
 
+    async def image_bytes(self, context, mode, name=None, **options):
+        config = await self.choose(context, name)
+        artifact = await self.image(context, mode, name, **options)
+        data = await self.peeper.artifacts.read(context.actor, artifact.id)
+        await self.verify(context, config)
+        return data
+
     async def image_for_config(self, actor, config, mode, *, day=None, verdict="AC"):
-        now = datetime.now(ZoneInfo(self.settings.obot_board_timezone))
-        target = day_string(day) if day else (now.date() - timedelta(days=mode == "full")).isoformat()
-        if target > now.date().isoformat():
+        zone = ZoneInfo(self.settings.obot_board_timezone)
+        today = datetime.now(zone).date()
+        target = day_string(day) if day else (today - timedelta(days=mode == "full")).isoformat()
+        if target > today.isoformat():
             raise BoardError("不能查询未来日期的榜单。")
         verdict = verdict.upper()
         if verdict not in ALIASES:
             raise BoardError("评测类型可选：" + "、".join(ALIASES))
-        historical = target < (now.date() - timedelta(days=1)).isoformat()
-        # --now owns today's login/collection. Seed yesterday's cache so the
-        # official CLI can calculate ranks without re-fetching a fixed baseline.
-        baseline = (now.date() - timedelta(days=1)).isoformat() if mode == "now" else target
-        snapshots = [await self.snapshot(config, baseline, historical=historical)]
-        if mode == "full":
-            next_day = (datetime.fromisoformat(target).date() + timedelta(days=1)).isoformat()
-            snapshots.append(await self.snapshot(config, next_day, historical=historical))
-        model = {
-            "name": config.name,
-            "mode": mode,
-            "day": target,
-            "verdict": verdict,
-            "snapshots": snapshots,
-            "timezone": self.settings.obot_board_timezone,
-            "show_unrated": config.options.get("show_unrated", True),
-        }
         if mode == "now":
-            model.update(
-                host=config.host,
-                credentials=await self.credentials.decrypt(config.credentials),
-                exclude_uid=config.options.get("exclude_uid", []),
-                exclude_before=config.options.get("exclude_before", "1970-01-01"),
-            )
-        return await self.peeper.render(actor, model)
+            return await self._live_image(actor, config, mode, day=target, verdict=verdict)
 
-    async def user_image(self, context, kind, value, name=None):
+        historical = target < (today - timedelta(days=1)).isoformat()
+        snapshot = await self.snapshot(config, target, historical=historical)
+        snapshots = [snapshot]
+        # --full DATE uses that day's ranking within four local hours of the
+        # following midnight. Outside that window it needs the next snapshot.
+        midnight = datetime.fromisoformat(target) + timedelta(days=1)
+        captured = datetime.fromtimestamp(snapshot["captured_at"], zone).replace(tzinfo=None)
+        if target < today.isoformat() and abs(captured - midnight) > timedelta(hours=4):
+            snapshots.append(await self.snapshot(config, midnight.date().isoformat(), historical=historical))
+        return await self.peeper.render(
+            actor,
+            {
+                "name": config.name,
+                "mode": mode,
+                "day": target,
+                "verdict": verdict,
+                "snapshots": snapshots,
+                "timezone": self.settings.obot_board_timezone,
+                "show_unrated": config.options.get("show_unrated", True),
+            },
+        )
+
+    async def _live_image(self, actor, config, mode, **query):
+        # --now, --rank and user cards refresh today from the same yesterday seed.
+        zone = self.settings.obot_board_timezone
+        yesterday = (datetime.now(ZoneInfo(zone)).date() - timedelta(days=1)).isoformat()
+        baseline = await self.snapshot(config, yesterday)
+        credentials = await self.credentials.decrypt(config.credentials)
+        async with self.sessions() as session:
+            self._same_config(await session.get(BoardConfig, config.id), config)
+        return await self.peeper.render(
+            actor,
+            {
+                "name": config.name,
+                "mode": mode,
+                **query,
+                "snapshots": [baseline],
+                "timezone": zone,
+                "host": config.host,
+                "credentials": credentials,
+                "show_unrated": config.options.get("show_unrated", True),
+                "exclude_uid": config.options.get("exclude_uid", []),
+                "exclude_before": config.options.get("exclude_before", "1970-01-01"),
+            },
+        )
+
+    async def rank_image(self, context, limit=20, name=None, *, read=False):
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 5 <= limit <= 100:
+            raise BoardError("参数错误，请输入 [5, 100] 内的整数。")
+        config = await self.choose(context, name)
+        artifact = await self._live_image(context.actor, config, "rank", limit=limit)
+        result = await self.peeper.artifacts.read(context.actor, artifact.id) if read else artifact
+        await self.verify(context, config)
+        return result
+
+    async def user_query(self, context, kind, value, name=None):
+        config = await self.choose(context, name)
+        await self.verify(context, config)
         if kind not in {"id", "name"}:
             raise BoardError("用法：/board user id 用户ID 或 /board user name 用户名。")
-        config = await self.choose(context, name)
-        today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
-        snapshots = [await self.snapshot(config, today)]
-        model = {
-            "name": config.name,
-            "mode": "user",
-            "kind": kind,
-            "value": value,
-            "snapshots": snapshots,
-            "timezone": self.settings.obot_board_timezone,
-            "host": config.host,
-            "credentials": await self.credentials.decrypt(config.credentials),
-        }
-        return await self.peeper.render(context.actor, model)
+        uid = uid_string(value) if kind == "id" else None
+        if self.private(context) and uid:
+            return UserQuery(config, uid, None)
+        profile = await self._profile(config, value, uid, shared=not self.private(context))
+        await self.verify(context, config)
+        return UserQuery(config, profile.uid if profile else None, profile)
 
-    async def user(self, context, kind, value, name=None):
-        config = await self.choose(context, name)
-        if kind == "name":
-            today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
-            data = (await self.snapshot(config, today))["payload"]
-            users = {
-                item["user"]["name"]: item["user"]["uid"]
-                for item in [*data["rankings"], *data["submissions"]]
-            }
-            matches = difflib.get_close_matches(value, users, n=1, cutoff=0.4)
-            if not matches:
-                return "未找到该用户。"
-            value = users[matches[0]]
-        elif kind != "id":
-            raise BoardError("用法：/board user id 用户ID 或 /board user name 用户名。")
-        result = await self.hydro.user(config.host, await self.credentials.decrypt(config.credentials), value)
+    async def _profile(self, config, value, uid, *, shared):
         today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
         data = (await self.snapshot(config, today))["payload"]
-        submissions = [row for row in data["submissions"] if row["user"]["uid"] == str(value)]
-        if submissions:
-            result += f"\n\n今日提交：{len(submissions)} 次\n平均分：{sum(row['score'] for row in submissions) / len(submissions):.2f}\nAC率：{sum(row['verdict'] == 'Accepted' for row in submissions) / len(submissions):.2%}"
+        return await asyncio.to_thread(
+            _profile_from_snapshot, data, value, uid, not shared or config.options.get("show_unrated", True)
+        )
+
+    async def user_image(self, context, kind, value, name=None, *, query=None):
+        query = query or await self.user_query(context, kind, value, name)
+        await self.verify(context, query.config)
+        if not query.uid:
+            raise BoardError("未找到该用户，请使用 UID 查询。")
+        if self.private(context):
+            # The local resolver has already selected the exact UID. A name
+            # must never be reinterpreted against another snapshot by the CLI.
+            artifact = await self._live_image(context.actor, query.config, "user", kind="id", value=query.uid)
         else:
-            result += "\n\n今日暂无提交。"
-        return result
+            if self.renderer is None:
+                raise BoardRenderError("群内名片暂不可用。")
+            artifact = await self.renderer.render(context.actor, "board_user", query.profile.card())
+        await self.verify(context, query.config)
+        return artifact
+
+    async def user_card(self, context, kind, value, name, query):
+        try:
+            artifact = await self.user_image(context, kind, value, name, query=query)
+            data = await self.peeper.artifacts.read(context.actor, artifact.id)
+        except (
+            BoardRenderError, PeeperCLIError, ArtifactUnavailable, ImportError, OSError, ValueError,
+            TimeoutError, QueueFull, QueueClosed,
+        ):
+            # Scope changes, access denial and cancellation must propagate.
+            await self.verify(context, query.config)
+            return None
+        await self.verify(context, query.config)
+        return Message(Text("用户资料卡"), Image(data))
+
+    async def user(self, context, kind, value, name=None, *, query=None):
+        query = query or await self.user_query(context, kind, value, name)
+        await self.verify(context, query.config)
+        if not self.private(context):
+            return query.profile.text() if query.profile else "本群公开榜单中未找到该用户。"
+        if not query.uid:
+            return "未找到该用户，请使用 UID 查询。"
+        credentials = await self.credentials.decrypt(query.config.credentials)
+        await self.verify(context, query.config)
+        result = await self.hydro.user(query.config.host, credentials, query.uid)
+        await self.verify(context, query.config)
+        if result == "未找到该用户。":
+            return result
+        profile = query.profile or await self._profile(query.config, value, query.uid, shared=False)
+        await self.verify(context, query.config)
+        stats = profile.statistics() if profile else "今日暂无提交。"
+        return f"{result}\n\n{stats}"
 
     def validate_options(self, options):
         if options is None:
@@ -435,6 +572,7 @@ class BoardService(Service):
     async def starred(self, context, enabled=None, name=None):
         await self.require_manage(context)
         config = await self.choose(context, name)
+        await self.require_manage(context)
         enabled = not config.options.get("show_unrated", True) if enabled is None else enabled
         if not isinstance(enabled, bool):
             raise BoardError("用法：/board starred [on|off|toggle] [配置名]。")
@@ -473,6 +611,7 @@ class BoardService(Service):
     async def configure(self, context, options, name):
         await self.require_manage(context)
         config = await self.choose(context, name)
+        await self.require_manage(context)
         options = self.validate_options(options)
         async with self.sessions() as session, session.begin():
             result = await session.execute(
@@ -491,12 +630,15 @@ class BoardService(Service):
     async def push(self, context, enabled, name, target):
         await self.require_manage(context)
         config = await self.choose(context, name)
+        await self.require_manage(context)
         async with self.sessions() as session, session.begin():
-            await session.execute(
+            result = await session.execute(
                 update(BoardConfig)
-                .where(BoardConfig.id == config.id)
-                .values(push_target=target if enabled else None)
+                .where(BoardConfig.id == config.id, BoardConfig.revision == config.revision)
+                .values(push_target=target if enabled else null())
             )
+            if not result.rowcount:
+                raise BoardError("配置已改变，请重新设置推送。")
         return "已开启每日 00:30 昨日榜单推送。" if enabled else "已关闭每日榜单推送。"
 
     async def push_status(self, context, name=None):
@@ -518,9 +660,12 @@ class BoardService(Service):
             "推送配置保存在数据库；任务每次启动重新注册，离线时错过的推送不会自动补发。"
         )
 
-    async def _deliver_board(self, config):
+    async def _deliver_board(self, config, context=None):
         actor = Actor(config.owner_id, "scheduler:board")
         artifact = await self.image_for_config(actor, config, "full")
+        data = await self.peeper.artifacts.read(actor, artifact.id)
+        if context:
+            await self.require_manage(context)
         async with self.sessions() as session:
             latest = await session.get(BoardConfig, config.id)
             if (
@@ -531,7 +676,6 @@ class BoardService(Service):
             ):
                 logger.info("Board push skipped: config={} reason=config_changed", config.id)
                 return False
-        data = await self.peeper.artifacts.read(actor, artifact.id)
         await self.reply.send_to(Message(Text("昨日训练榜单"), Image(data)), SendTarget(**config.push_target))
         logger.info("Board push accepted by adapter: config={}", config.id)
         return True
@@ -557,7 +701,7 @@ class BoardService(Service):
         if not config.push_target:
             raise BoardError("当前配置尚未开启推送，请先 /board push on。")
         try:
-            delivered = await self._deliver_board(config)
+            delivered = await self._deliver_board(config, context)
         except DeliveryFailed as error:
             self.log_push_failure(config, error)
             details = [f"HTTP {error.status_code}" if error.status_code is not None else "HTTP 状态未知"]
@@ -579,6 +723,8 @@ class BoardService(Service):
             ).all()
         logger.info("Board daily push started: enabled={}", len(configs))
         for config in configs:
+            if not config.push_target:  # Older rows may contain JSON null.
+                continue
             try:
                 await self._deliver_board(config)
             except Exception as error:

@@ -1,12 +1,104 @@
 """Board domain inputs shared by the client, service, web and plugin."""
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
+from unicodedata import normalize
 from urllib.parse import urlsplit, urlunsplit
 
 
 class BoardError(Exception):
     pass
+
+
+class BoardRenderError(BoardError):
+    """The selected binding is valid but a renderer did not produce an image."""
+
+
+# Unicode Default_Ignorable_Code_Point. Text-only deployments do not require
+# the optional rendering packages.
+_IGNORABLE = re.compile(
+    r"[\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u200b-\u200f"
+    r"\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
+    r"\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+)
+
+
+def visible_name(value: str) -> str:
+    return " ".join(normalize("NFC", _IGNORABLE.sub("", value)).split())
+
+
+def uid_string(value) -> str:
+    if not re.fullmatch(r"[0-9]{1,9}", str(value)) or not int(value):
+        raise BoardError("用户 ID 应为不超过 9 位的正整数。")
+    return str(int(value))
+
+
+def name_uid(data, value) -> str | None:
+    query = visible_name(value)
+    if not query:
+        return None
+    if "…" in query or re.search(r"\(UID [^)]+\)\**$", query):
+        raise BoardError("名称带有省略号或 UID 标记，请使用 UID 查询。")
+    matches = {
+        str(row["user"]["uid"])
+        for rows in (data["rankings"], data["submissions"])
+        for row in rows
+        if visible_name(row["user"]["name"]) == query
+    }
+    if len(matches) > 1:
+        raise BoardError("名称匹配到多个用户，请使用 UID 查询。")
+    return uid_string(matches.pop()) if matches else None
+
+
+@dataclass(frozen=True)
+class BoardUser:
+    """The entire projection available to shared conversations."""
+
+    name: str
+    uid: str
+    submissions: int
+    accepted: int
+    average: float
+
+    @classmethod
+    def from_snapshot(cls, data, uid):
+        rows = [row for row in data["submissions"] if str(row["user"]["uid"]) == uid]
+        user = next(
+            (row["user"] for row in data["rankings"] if str(row["user"]["uid"]) == uid),
+            rows[0]["user"] if rows else None,
+        )
+        if user is None:
+            return None
+        return cls(
+            visible_name(user["name"]),
+            uid,
+            len(rows),
+            sum(row["verdict"] == "Accepted" for row in rows),
+            sum(row["score"] for row in rows) / len(rows) if rows else 0,
+        )
+
+    def statistics(self):
+        if not self.submissions:
+            return "今日暂无提交。"
+        return (
+            f"今日提交：{self.submissions} 次\n平均分：{self.average:.2f}"
+            f"\nAC率：{self.accepted / self.submissions:.2%}"
+        )
+
+    def card(self):
+        return {
+            "name": self.name,
+            "uid": self.uid,
+            "metrics": (
+                ("提交次数", str(self.submissions)),
+                ("平均分", f"{self.average:.2f}" if self.submissions else "—"),
+                ("AC 率", f"{self.accepted / self.submissions:.2%}" if self.submissions else "—"),
+            ),
+        }
+
+    def text(self):
+        return f"用户 {self.name} (UID {self.uid})\n\n{self.statistics()}"
 
 
 def board_name(value: str) -> str:

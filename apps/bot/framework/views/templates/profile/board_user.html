@@ -1,0 +1,13 @@
+<div class="profile">
+  <section class="identity">
+    <div class="identity-text">
+      <div class="platform">{{ symbol }}<span>今日训练 · UID {{ uid }}</span></div>
+      <div class="handle">{{ name }}</div>
+    </div>
+  </section>
+  <section class="metrics" style="grid-template-columns:repeat(3,1fr)">
+    {% for label, value in metrics %}
+      <div class="metric"><b style="font-size:{{ size }}px">{{ value }}</b><p>{{ label }}</p></div>
+    {% endfor %}
+  </section>
+</div>
