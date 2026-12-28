@@ -7,8 +7,7 @@ from framework.catalog import CommandCatalog, MatchMode
 from framework.contracts import RequestContext
 from framework.views.help import HelpPixieBackend
 
-from ..clients.jobs import QueueClosed, QueueFull
-from ..clients.renderer import RenderClient
+from ..clients.renderer import RENDER_UNAVAILABLE, RenderClient
 from ..messages import Image, Message, Text
 from ..responses import command_failure
 from .base import Service
@@ -59,10 +58,8 @@ class HelpService(Service):
             return text
         try:
             artifacts = await self.renderer.render_pages(context.actor, "help", model)
-        except (ImportError, OSError, ValueError, TimeoutError, QueueClosed, QueueFull) as error:
-            logger.warning("Help rendering unavailable: %s", type(error).__name__)
-            latest = await self.catalog.help_model(context.command_allowed, query)
-            return self.catalog.help_model_text(latest) + "\n\n图片暂不可用，已返回文字帮助。"
+        except RENDER_UNAVAILABLE as error:
+            return await self._fallback(context, query, error)
         latest = await self.catalog.help_model(context.command_allowed, query)
         if latest != model:
             return self.catalog.help_model_text(latest) + "\n\n权限发生变化，已返回最新文字帮助。"
@@ -71,9 +68,17 @@ class HelpService(Service):
             caption = f"帮助手册 · 当前可用 {model['count']} 条指令"
             if len(artifacts) > 1:
                 caption += f"\n第 {index}/{len(artifacts)} 页"
-            data = await self.renderer.artifacts.read(context.actor, artifact.id)
+            try:
+                data = await self.renderer.artifacts.read(context.actor, artifact.id)
+            except RENDER_UNAVAILABLE as error:
+                return await self._fallback(context, query, error)
             messages.append(Message(Text(caption), Image(data)))
         latest = await self.catalog.help_model(context.command_allowed, query)
         if latest != model:
             return self.catalog.help_model_text(latest) + "\n\n权限发生变化，已返回最新文字帮助。"
         return tuple(messages)
+
+    async def _fallback(self, context, query, error):
+        logger.warning("Help image unavailable: %s", type(error).__name__)
+        latest = await self.catalog.help_model(context.command_allowed, query)
+        return self.catalog.help_model_text(latest) + "\n\n图片暂不可用，已返回文字帮助。"

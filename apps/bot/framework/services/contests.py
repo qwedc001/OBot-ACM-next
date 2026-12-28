@@ -7,7 +7,7 @@ from time import time
 
 from ..clients._cache import AsyncCache
 from ..clients.http import UpstreamError
-from ..clients.jobs import QueueClosed, QueueFull
+from ..clients.renderer import RENDER_UNAVAILABLE
 from ..contests import SOURCES, Contest, format_time, search_contests, select_contests
 from ..curation.errors import StoreError
 from ..messages import Image, Message, Text
@@ -131,7 +131,7 @@ class ContestsService(Service):
                 label = f"{caption} · {index}/{len(artifacts)}" if len(artifacts) > 1 else caption
                 messages.append(Message(Text(label), Image(data)))
             return tuple(messages)
-        except (ImportError, OSError, ValueError, TimeoutError, QueueFull, QueueClosed):
+        except RENDER_UNAVAILABLE:
             logger.warning("Contest image unavailable")
             return text_chunks(fallback + "\n图片暂不可用，已返回文字内容。")
 
