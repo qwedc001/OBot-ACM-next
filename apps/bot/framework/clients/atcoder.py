@@ -101,7 +101,12 @@ class AtcoderClient(ProfileClient):
                 continue
 
             pid = prob.get("id")
-            if not isinstance(pid, str) or not pid:
+            if (
+                not isinstance(pid, str)
+                or not pid
+                or not isinstance(prob.get("title") or prob.get("name") or pid, str)
+                or not isinstance(prob.get("problem_index", ""), str)
+            ):
                 continue
             model = models.get(pid, {})
             if not isinstance(model, dict):
@@ -111,7 +116,7 @@ class AtcoderClient(ProfileClient):
             if raw_diff is not None:
                 try:
                     difficulty = int(raw_diff)
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, OverflowError):
                     difficulty = None
 
             if min_diff is not None or max_diff is not None:
@@ -131,7 +136,7 @@ class AtcoderClient(ProfileClient):
         contest_id = chosen.get("contest_id", "")
         prob_id = chosen.get("id", "")
         index = chosen.get("problem_index", "")
-        title = chosen.get("title") or chosen.get("name", "")
+        title = chosen.get("title") or chosen.get("name") or prob_id
         url = f"https://atcoder.jp/contests/{contest_id}/tasks/{prob_id}"
 
         return {

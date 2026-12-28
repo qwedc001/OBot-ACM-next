@@ -136,7 +136,7 @@ atc = profile_command(
     ("atc", "atcoder"),
     "tourist",
     Subcommand("prob", Args["contest_type?", str]["diff?", str], alias=("problem", "pick")),
-    extra_usage=("/atc prob [common|abc|arc|agc|ahc|sp|all] [难度/范围]",),
+    extra_usage=(f"/atc prob [{'|'.join(CONTEST_TYPES)}] [难度/范围]",),
     extra_examples=("/atc prob abc 800-1200",),
 )
 nk = profile_command(
@@ -326,50 +326,7 @@ async def handle_atcoder_prob(
     contest_type: str | None = None,
     diff: str | None = None,
 ):
-    # Support either order: /atc prob abc 1200 or /atc prob 1200 abc or /atc prob 1200
-    ctype = contest_type
-    diff_str = diff
-    # Difficulty string can contain digits, e.g. 1200, -800, -800--500, 1200-1600
-    if ctype and ctype.lower() not in CONTEST_TYPES:
-        if not diff_str:
-            diff_str = ctype
-            ctype = None
-        else:
-            # swap
-            ctype, diff_str = diff_str, ctype
-
-    try:
-        prob = await services.clients.atcoder.pick_problem(ctype, diff_str)
-    except ValueError as e:
-        await reply.finish(f"参数错误：{e}")
-        return
-    except Exception:
-        await reply.finish("获取 AtCoder 题库数据失败，请稍后重试。")
-        return
-
-    if not prob:
-        await reply.finish("未找到满足条件的题目，请尝试放宽条件。")
-        return
-
-    diff_display = f"\n难度: *{prob['difficulty']}" if prob["difficulty"] is not None else "\n难度: 未评定"
-    idx = prob["index"]
-    title = prob["title"]
-    if idx and title.lower().startswith(f"{idx.lower()}."):
-        # title already has prefix like 'A. Problem Name'
-        prob_header = title
-    elif idx:
-        prob_header = f"{idx}. {title}"
-    else:
-        prob_header = title
-
-    msg = (
-        f"[AtCoder] 随机选题\n\n"
-        f"{prob_header}\n"
-        f"比赛: {prob['contest_id'].upper()}"
-        f"{diff_display}\n"
-        f"链接: {prob['url']}"
-    )
-    await reply.finish(msg)
+    await reply.finish(await services.atcoder_problem.pick(contest_type, diff))
 
 
 @nk.assign("user")

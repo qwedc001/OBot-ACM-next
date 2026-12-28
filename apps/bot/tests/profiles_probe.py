@@ -200,8 +200,10 @@ async def main():
                         assert duel.await_args.kwargs == {"newer_only": True}
                     assert "重复" in await request("/cf duel start dp new new", "member")
                     assert duel.await_count == 2
-                    for kind in ("common", "sp", "ahc"):
+                    for kind in ("abc", "arc", "agc", "common", "sp", "ahc", "all"):
                         assert "未找到" in await request(f"/atc prob {kind} 900", "member")
+                        atc.assert_awaited_with(kind, "900")
+                        assert "未找到" in await request(f"/atc prob 900 {kind}", "member")
                         atc.assert_awaited_with(kind, "900")
                     assert "未提交" in await request("/cf recent tourist 99", "member")
                     recent.assert_awaited_once_with("tourist", count=99)
