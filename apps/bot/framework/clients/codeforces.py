@@ -117,45 +117,69 @@ class CodeforcesClient(ProfileClient):
     async def get_problem_status(
         self, handle: str, contest_id: int, problem_index: str, min_time: float
     ) -> tuple[bool, int] | None:
-        """
-        Get AC status and penalty time (in minutes) for a problem submitted after min_time.
-        Penalty follows ICPC rules: (AC_time - min_time) / 60 + 20 * failed_attempts.
-        Failed attempts before AC (excluding CE) add 20 minutes each.
-        """
-        try:
-            submissions = await self.get_contest_submissions(contest_id, handle, count=100)
-        except Exception:
+        """Score a complete contest window. None means the result is still uncertain."""
+        start = int(min_time)
+        attempts = []
+        seen = set()
+        previous = None
+        page_size, page_limit = 100, 20
+        # A full page alone never proves we have seen the beginning of the duel.
+        # Bound work on the shared rate gate and defer settlement if coverage is uncertain.
+        for page_number in range(page_limit):
+            offset = 1 + page_number * page_size
+            try:
+                page = await self.get_contest_submissions(contest_id, handle, page_size, offset=offset)
+            except (UpstreamError, ProfileNotFound, TimeoutError):
+                return None
+            if not isinstance(page, list) or len(page) > page_size:
+                return None
+            for row in page:
+                if not isinstance(row, dict):
+                    return None
+                created = row.get("creationTimeSeconds")
+                if type(created) is not int or created < 0 or (previous is not None and created > previous):
+                    return None
+                previous = created
+                if created < start:
+                    continue
+                submission_id = row.get("id")
+                if submission_id is not None:
+                    if type(submission_id) is not int or submission_id in seen:
+                        return None
+                    seen.add(submission_id)
+                problem = row.get("problem")
+                if not isinstance(problem, dict) or not isinstance(problem.get("index"), str):
+                    return None
+                if problem["index"].upper() == problem_index.upper():
+                    attempts.append(row)
+            if len(page) < page_size or (previous is not None and previous < start):
+                break
+        else:
             return None
 
-        accepted = False
+        # Legacy scoring uses whole seconds, ignores CE and failures on the first
+        # test, and stops counting as soon as the first AC has been reached.
         penalty = 0
-        skip_verdicts = {"COMPILATION_ERROR", "SKIPPED", "TESTING", "SUBMITTED"}
-
-        # Submissions from API are newest first; reverse to chronological order
-        submissions = list(reversed(submissions))
-
-        for sub in submissions:
-            prob = sub.get("problem", {})
-            if str(prob.get("index", "")).upper() != problem_index.upper():
-                continue
-            verdict = sub.get("verdict")
-            if not verdict or verdict in skip_verdicts:
-                continue
-            created = sub.get("creationTimeSeconds", 0)
-            if created < min_time:
-                continue
+        for row in reversed(attempts):
+            verdict = row.get("verdict")
             if verdict == "OK":
-                penalty += int((created - min_time) // 60)
-                accepted = True
-                break
-            # Standard ICPC penalty: any non-CE rejected submission counts toward penalty
-            penalty += 20
+                return True, penalty + (row["creationTimeSeconds"] - start) // 60
+            if verdict in ("COMPILATION_ERROR", "SKIPPED"):
+                continue
+            if not isinstance(verdict, str) or not verdict or verdict in ("TESTING", "SUBMITTED", "FAILED"):
+                return None
+            passed = row.get("passedTestCount")
+            if type(passed) is not int or passed < 0:
+                return None
+            if passed:
+                penalty += 20
+        return False, penalty
 
-        return accepted, penalty
-
-    async def get_contest_submissions(self, contest_id: int, handle: str, count: int = 5):
-        """Fetch latest submissions for a user in a specific contest (e.g. 1 for P1A)."""
-        return await self._api("contest.status", contestId=contest_id, handle=handle, count=count)
+    async def get_contest_submissions(self, contest_id: int, handle: str, count: int = 5, *, offset: int = 1):
+        """Fetch one page of contest submissions, newest first."""
+        return await self._api(
+            "contest.status", contestId=contest_id, handle=handle, count=count, **{"from": offset}
+        )
 
     async def validate_submission_ce(
         self, handle: str, contest_id: int, problem_index: str, min_time: float, max_time: float
