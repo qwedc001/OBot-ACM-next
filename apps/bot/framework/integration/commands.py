@@ -20,7 +20,7 @@ async def supported_message(bot: Bot, event: Event) -> bool:
 
 def command(spec: CommandSpec, **kwargs) -> type[Matcher]:
     """Register help once and return a native matcher with unchanged options."""
-    spec = replace(spec, priority=kwargs.get("priority", 1))
+    spec = replace(spec, priority=kwargs.get("priority", 1), block=kwargs.get("block", False))
     catalog.register(spec)
     kwargs["rule"] = Rule(supported_message) & to_me() & kwargs.get("rule")
     kwargs["state"] = {**(kwargs.get("state") or {}), _SPEC: spec}
@@ -44,20 +44,25 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), alias_arg
     from .command_context import Reply
     from .command_templates import TextCommandSource, suggest_subcommand
 
-    if spec.mode != MatchMode.COMMAND:
-        raise ValueError("Template commands require ordinary command mode")
-    alias_arguments = alias_arguments or {}
     spec = replace(
         spec,
         compact_aliases=tuple(compact_aliases),
-        alias_arguments=tuple((alias, tuple(args)) for alias, args in alias_arguments.items()),
+        alias_arguments=tuple((alias, tuple(args)) for alias, args in (alias_arguments or {}).items()),
         priority=kwargs.get("priority", 1),
+        block=kwargs.get("block", False),
     )
     if not all(_NAME.fullmatch(part) for part in spec.path):
         raise ValueError("Template command names require lowercase path segments")
     paths = _action_paths(patterns)
     if any(args not in paths for _, args in spec.alias_arguments):
         raise ValueError("Shortcut must target a declared action")
+    if spec.mode != MatchMode.COMMAND:
+        raise ValueError("Template commands require ordinary command mode")
+    if not set(compact_aliases) <= set(spec.aliases):
+        raise ValueError("Compact aliases must be declared in the command spec")
+    alias_arguments = alias_arguments or {}
+    if not set(alias_arguments) <= set(spec.aliases):
+        raise ValueError("Shortcuts must be declared in the command spec")
     catalog.register(spec)
     namespace = Namespace(f"OBot_{spec.id}", disable_builtin_options={"help", "shortcut", "completion"})
     config.namespaces[namespace.name] = namespace

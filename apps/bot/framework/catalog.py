@@ -35,6 +35,7 @@ class CommandSpec:
     compact_aliases: tuple[str, ...] = ()
     alias_arguments: tuple[tuple[str, tuple[str, ...]], ...] = ()
     priority: int = 1
+    block: bool = False
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z][a-z0-9_.-]*", self.id):
@@ -57,11 +58,8 @@ class CommandSpec:
             raise ValueError("Command names cannot contain whitespace or a leading slash")
         if len({name.casefold() for name in names}) != len(names):
             raise ValueError("Duplicate command alias")
-        if not set(self.compact_aliases) <= set(self.aliases):
-            raise ValueError("Compact aliases must be declared in the command spec")
-        shortcuts = dict(self.alias_arguments)
-        if not shortcuts.keys() <= set(self.aliases) or self.example_alias in shortcuts:
-            raise ValueError("A shortcut must be a declared alias other than the recommended name")
+        if self.example_alias in dict(self.alias_arguments):
+            raise ValueError("The recommended name cannot be a shortcut with fixed arguments")
         if self.example_alias is not None and self.example_alias not in self.aliases:
             raise ValueError("Example alias must be a registered command alias")
         if self.menu_label is not None and not self.menu_label.strip():
@@ -232,9 +230,9 @@ class CommandCatalog:
                         # Distinct compact matchers may overlap only when the
                         # more specific command will block the shorter one first.
                         if name in spec.compact_aliases and prior.casefold().startswith(name.casefold()):
-                            prefix |= other.priority >= spec.priority
+                            prefix |= not other.block or other.priority >= spec.priority
                         if prior in other.compact_aliases and name.casefold().startswith(prior.casefold()):
-                            prefix |= spec.priority >= other.priority
+                            prefix |= not spec.block or spec.priority >= other.priority
                         if same or prefix:
                             raise ValueError(f"Conflicting command alias: {name}")
         self._validate_tree((*self.commands, spec), tuple(self._directories.values()))

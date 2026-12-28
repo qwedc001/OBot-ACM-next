@@ -32,13 +32,13 @@ def test_longer_compact_alias_must_take_precedence_in_either_load_order(reverse)
     long = CommandSpec(
         "two", "b", "two", "长", aliases=("评论来只",), compact_aliases=("评论来只",), priority=9
     )
-    for priority in (9, 10, 11):
+    for priority, block in ((9, True), (9, False), (10, True), (11, True)):
         catalog = CommandCatalog()
-        specs = [short, replace(long, priority=priority)]
+        specs = [short, replace(long, priority=priority, block=block)]
         if reverse:
             specs.reverse()
         catalog.register(specs[0])
-        if priority == 9:
+        if priority == 9 and block:
             catalog.register(specs[1])
         else:
             with pytest.raises(ValueError, match="alias"):

@@ -202,4 +202,3 @@
 | `/git plog` | `/git last_log`、`/git pull_log` |
 | `/update test <分支名>` | — |
 | `/update restore` | — |
-

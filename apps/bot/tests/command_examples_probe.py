@@ -28,6 +28,7 @@ BOARD_ARGUMENTS = {
     "bind": "demo",
     "confirm": "demo",
     "unbind": "demo",
+    "verdict": "WA demo",
     "history": "2026-01-01 demo",
     "user id": "42 demo",
     "user name": '"Alice Smith" demo',
