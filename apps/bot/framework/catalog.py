@@ -292,13 +292,7 @@ class CommandCatalog:
                 result.append(spec)
         return tuple(result)
 
-    async def help_model(self, check: Callable[[CommandSpec], Awaitable[bool]], query: str = "") -> dict:
-        # Help is an exhaustive list of executable commands. Hidden metadata
-        # still affects discovery consumers, but never substitutes for policy.
-        commands = await self.visible(check, include_hidden=True)
-        query = query.strip()
-        start = next((prefix for prefix in self.starts if prefix and query.startswith(prefix)), "/")
-        query = query.removeprefix(start).casefold()
+    def _help_path(self, query: str) -> tuple[str, ...]:
         path = tuple(query.split(self.separator)) if query else ()
         for length in range(1, len(path) + 1):
             for directory in self._directories.values():
@@ -309,6 +303,29 @@ class CommandCatalog:
                     and path[length - 1] in {alias.casefold() for alias in directory.aliases}
                 ):
                     path = primary + path[length:]
+        return path
+
+    async def help_model(self, check: Callable[[CommandSpec], Awaitable[bool]], query: str = "") -> dict:
+        # Help is an exhaustive list of executable commands. Hidden metadata
+        # still affects discovery consumers, but never substitutes for policy.
+        commands = await self.visible(check, include_hidden=True)
+        text = query.strip()
+        query = text.casefold()
+        path = self._help_path(query)
+        start = next((prefix for prefix in self.starts if prefix and text.startswith(prefix)), "/")
+        # A prefix may itself be a directory or the start of an alias. Resolve
+        # registered names first, even if the resulting command is restricted.
+        if (
+            text.startswith(start)
+            and path not in self._directories
+            and not any(
+                tuple(part.casefold() for part in spec.path[: len(path)]) == path
+                or any(alias.casefold() == query for alias in spec.aliases)
+                for spec in self._commands.values()
+            )
+        ):
+            query = text[len(start) :].casefold()
+            path = self._help_path(query)
         directories = self.directory_index(commands)
         is_directory = not query or any(tuple(item["path"]) == path for item in directories)
         if is_directory:

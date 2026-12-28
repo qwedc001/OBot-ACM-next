@@ -38,6 +38,37 @@ async def test_tree_queries_aliases_and_examples_share_canonical_path():
     assert "没有找到" in await catalog.help_text(access(), "maintenance.missing")
 
 
+@pytest.mark.parametrize("separator", [".", "::"])
+async def test_help_prefers_registered_targets_before_removing_a_prefix(separator):
+    catalog = CommandCatalog()
+    catalog.configure_starts({"cp", "!", "!!", ""})
+    catalog.configure_separator(separator)
+    catalog.register_directory(CommandDirectory(("cp",), "竞赛", aliases=("cpo",)))
+    catalog.register(CommandSpec("cp.cf", "cp", "cf", "账号", aliases=("cf", "cpfind")))
+    catalog.register(CommandSpec("cp.nk", "cp", "nk", "牛客"))
+    catalog.register(
+        CommandSpec("cp.private", "cp", "private", "私有", Role.SUPERUSER, aliases=("cpsecret",))
+    )
+    catalog.register(CommandSpec("tools.find", "tools", "find", "检索", aliases=("find", "secret")))
+
+    for query in ("cp", "cpo", "cpcp", "!!cp"):
+        model = await catalog.help_model(access(), query)
+        assert model["title"] == "cp" and model["count"] == 2
+    name = "cp" + separator + "cf"
+    for query in (name, "cpo" + separator + "cf", "cpfind", "cp" + name, "cpcf", "!cf", "!!cf"):
+        model = await catalog.help_model(access(), query)
+        assert model["title"] == name and model["count"] == 1
+    assert not (await catalog.help_model(access(), "cpsecret"))["found"]
+    private = await catalog.help_model(access(Role.SUPERUSER), "cpsecret")
+    assert private["title"] == "cp" + separator + "private"
+    assert not (await catalog.help_model(access(), "cp" + separator + "private"))["found"]
+    assert (await catalog.help_model(access(), "cp" + separator + "missing"))["count"] == 0
+
+    catalog.configure_starts({"tools"})
+    implicit = await catalog.help_model(access(), "tools")
+    assert implicit["title"] == "tools" and implicit["count"] == 1
+
+
 async def test_nested_directories_include_all_executable_descendants():
     catalog = CommandCatalog()
     catalog.register_directory(CommandDirectory(("contest",), "比赛"))
