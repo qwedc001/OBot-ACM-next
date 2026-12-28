@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from framework.contracts import AccessDenied, Actor
+from framework.integration.processes import finish_io
 
 from .base import Client
 
@@ -83,16 +84,20 @@ class ArtifactClient(Client):
             height,
         )
         path = self._path(artifact.id)
+        created = False
 
         def write():
+            nonlocal created
             self.root.mkdir(parents=True, exist_ok=True)
             with open(path, "xb") as handle:
+                created = True
                 if os.name != "nt":
                     os.chmod(path, 0o600)
                 handle.write(data)
 
-        await asyncio.to_thread(write)
         try:
+            # Wait for the writer to close the file before a cancelled request unlinks it.
+            await finish_io(write)
             async with self.session_factory() as session, session.begin():
                 session.add(
                     ImageArtifact(
@@ -107,7 +112,8 @@ class ArtifactClient(Client):
                     )
                 )
         except BaseException:
-            await asyncio.to_thread(path.unlink, missing_ok=True)
+            if created:
+                await finish_io(lambda: path.unlink(missing_ok=True))
             raise
         return artifact
 
