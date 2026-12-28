@@ -97,6 +97,9 @@ async def main():
                     ):
                         responses = await send(command, group=group, role=role, user="ordinary")
                         assert len(responses) == 1 and "权限不足" in responses[0]["content"]
+                for command in ("/git pull restart", "/GiT restart pull", "/UPDATE restore test demo"):
+                    responses = await send(command)
+                    assert len(responses) == 1 and "指令匹配失败" in responses[0]["content"]
                 assert not actions
                 for group in (False, True):
                     for command in (
