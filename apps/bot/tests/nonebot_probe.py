@@ -204,6 +204,9 @@ async def main():
                 assert "2 条" in default if render_enabled else "/help" in default
                 _, text = await request("/help text")
                 assert "/help —" in text and f"/{prefix}ping" not in text and f"/{prefix}whoami" in text
+                assert "/help whoami" in text and "/help ping" not in text
+                _, public_help = await request("/help text whoami")
+                assert f"/{prefix}whoami" in public_help
                 _, public_identity = await request("/whoami")
                 assert "普通用户" in public_identity
                 _, missing = await request("/help ping")
@@ -256,6 +259,7 @@ async def main():
                         actual.append(reply)
                     assert actual[0] == actual[1] == "pong"
                     assert f"/{prefix}ping" in actual[2] and "/help —" in actual[2]
+                    assert "仅限群聊或频道" in actual[3]
                     assert "/help —" not in actual[3] and f"/{prefix}whoami" in actual[3]
                     assert "超级管理员" in actual[4] and owner.id in actual[4]
                     from framework import __version__

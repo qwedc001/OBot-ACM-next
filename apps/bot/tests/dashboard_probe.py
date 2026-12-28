@@ -19,7 +19,13 @@ async def main():
         root = Path(directory)
         empty = root / "empty.env"
         empty.write_text("", encoding="utf-8")
-        nonebot.init(_env_file=empty, driver="~fastapi+~httpx+~websockets", qq_bots=[], log_level="ERROR")
+        nonebot.init(
+            _env_file=empty,
+            driver="~fastapi+~httpx+~websockets",
+            qq_bots=[],
+            superusers={"chat-operator"},
+            log_level="ERROR",
+        )
         from framework.config import Settings
         from framework.integration.lifecycle import install_lifecycle
         from framework.migrate import upgrade
@@ -85,6 +91,18 @@ async def main():
                 )
                 await bot.handle_event(group)
                 assert "https://" not in sent[-1]["content"]
+                # Native NoneBot superusers can run maintenance commands, but
+                # this alone must never grant group web access.
+                native = group.model_dump(exclude={"message"})
+                native["author"].update(id="chat-operator", member_openid="chat-operator")
+                native.update(id="native-help", content="/help text dashboard")
+                await bot.handle_event(GroupAtMessageCreateEvent.model_validate(native))
+                assert "网页权限需单独登记" in sent[-1]["content"]
+                native.update(id="native-login", content="/dashboard")
+                before = len(sent)
+                await bot.handle_event(GroupAtMessageCreateEvent.model_validate(native))
+                assert len(sent) == before + 1 and sent[-1]["kind"] == "group"
+                assert "仅聊天超级管理员" in sent[-1]["content"] and "https://" not in sent[-1]["content"]
                 check = (await services.scene_access.issue_check(account.actor))["command"]
                 raw = group.model_dump(exclude={"message"})
                 raw.update(id="member-verify", content=check)
