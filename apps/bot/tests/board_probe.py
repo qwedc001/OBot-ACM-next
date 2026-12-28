@@ -18,7 +18,13 @@ async def main():
         root = Path(directory)
         empty = root / "empty.env"
         empty.write_text("")
-        nonebot.init(_env_file=empty, driver="~fastapi+~httpx+~websockets", qq_bots=[], log_level="ERROR")
+        nonebot.init(
+            _env_file=empty,
+            driver="~fastapi+~httpx+~websockets",
+            qq_bots=[],
+            command_start={"/", "!"},
+            log_level="ERROR",
+        )
         from framework.config import Settings
         from framework.integration.lifecycle import install_lifecycle
         from framework.migrate import upgrade
@@ -97,6 +103,24 @@ async def main():
                 patch.object(Bot, "send_to_group", AsyncMock(side_effect=send)),
                 patch.object(services.clients.hydro, "validate", AsyncMock()),
             ):
+                for text in ("!board", "!board user", "!BOARD push"):
+                    response = str((await request(text))[0])
+                    assert "!board " in response and "/board " not in response
+                for text in ("/board user", "/CP.BOARD user"):
+                    assert "用法：" in str((await request(text))[0])
+                assert "/board push status" in str((await request("/board push"))[0])
+                assert "权限不足" in str((await request("/board push", group=True))[0])
+                with (
+                    patch.object(services.boards, "push", AsyncMock()) as push,
+                    patch.object(services.boards, "unbind", AsyncMock()) as unbind,
+                    patch.object(services.boards, "issue", AsyncMock()) as issue,
+                ):
+                    for text in ("/board push on a off b", "/BOARD bind a unbind b", "/board user unbind a"):
+                        messages = await request(text)
+                        assert len(messages) == 1 and "指令匹配失败" in str(messages[0])
+                    push.assert_not_awaited()
+                    unbind.assert_not_awaited()
+                    issue.assert_not_awaited()
                 assert "bind" in str((await request("/board"))[0])
                 assert "bind" not in str((await request("/board", group=True))[0])
                 assert "starred" in str((await request("/board"))[0])
@@ -129,7 +153,9 @@ async def main():
                 from framework.contracts import ExternalIdentity
 
                 actor = await services.identities.resolve(ExternalIdentity("qq", "app", "c2c_user", "user"))
-                group_actor = await services.identities.resolve(ExternalIdentity("qq", "app", "group_member", "user"))
+                group_actor = await services.identities.resolve(
+                    ExternalIdentity("qq", "app", "group_member", "user")
+                )
                 artifact = await services.clients.artifacts.create(
                     actor, b"\x89PNG\r\n\x1a\nsynthetic", "image/png"
                 )

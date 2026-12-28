@@ -1,11 +1,12 @@
 """Public profile templates: native parsing, one handler for each platform."""
 
 from arclet.alconna import Args, Subcommand
-from nonebot.adapters import Bot
+from nonebot.adapters import Bot, Event
 from nonebot.plugin import PluginMetadata
 
 from framework.catalog import CommandSpec, catalog
 from framework.integration.command_context import BotServices, CommandContext, Reply
+from framework.integration.command_templates import bare_subcommand, usage_prefix
 from framework.integration.commands import template_command
 from framework.messages import Image
 
@@ -210,6 +211,14 @@ async def handle_codeforces_tags(services: BotServices, reply: Reply):
         await reply.finish("暂无法获取标签列表，请稍后重试。")
     msg = "[Codeforces] 题目标签:\n" + ", ".join(tags)
     await reply.finish(msg)
+
+
+@cf.assign("duel", additional=bare_subcommand)
+async def handle_codeforces_duel_help(event: Event, reply: Reply):
+    prefix = usage_prefix(event)
+    await reply.finish(
+        f"用法：{prefix}cf duel <challenge|accept|finish|giveup> [参数]，详见 {prefix}help cf。"
+    )
 
 
 @cf.assign("duel.challenge")

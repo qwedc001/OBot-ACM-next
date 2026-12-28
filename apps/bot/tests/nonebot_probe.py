@@ -278,6 +278,12 @@ async def main():
                     bot, event("/ping", role="member", user="native-config-root", ordinary=True)
                 )
                 assert len(replies) == before_plain_group
+                for invocation in ("!PING", f"/MAINTENANCE{separator}Ping"):
+                    _, denied = await request(invocation, role="admin", user="ordinary")
+                    assert "权限不足" in denied
+                for text in ("/PINGEXTRA", "/ſtatus", "/ PING"):
+                    _, failure = await request(text, user="native-config-root")
+                    assert "指令匹配失败" in failure
                 _, alternate_start = await request("!ping", user="native-config-root")
                 assert alternate_start == "pong"
                 before = len(replies)
