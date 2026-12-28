@@ -1,0 +1,4 @@
+body, article { background: #fff; }
+.sheet, article { padding: 0; border-radius: 0; }
+.qr { display: flex; justify-content: center; }
+footer { margin: 0 36px 36px; }

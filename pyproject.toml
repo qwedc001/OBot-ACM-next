@@ -29,6 +29,7 @@ render = [
     "jinja2>=3.1.6",
     "pycurl>=7.45.4",
     "pypinyin>=0.50,<1",
+    "qrcode>=8,<9",
     "regex>=2024.11.6",
     "takumi-py==0.5.0",
 ]
@@ -45,6 +46,7 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=1.0",
     "ruff>=0.14",
+    "zxing-cpp>=2.3,<4",
 ]
 
 [tool.pytest.ini_options]

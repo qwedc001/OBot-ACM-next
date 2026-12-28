@@ -16,6 +16,7 @@ class Text:
 class Image:
     source: bytes | Path | str
     filename: str | None = None
+    allow_transform: bool = True  # Machine-readable images need their original geometry.
 
     def __post_init__(self):
         if isinstance(self.source, str):

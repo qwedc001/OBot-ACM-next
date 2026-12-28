@@ -1,0 +1,11 @@
+{% from "tools/symbol.html" import symbol %}
+<h1>Color Collect - {{ color.id }}</h1>
+<h2>{{ color.name }}</h2>
+<div class="measurements">
+  <div class="values">
+    {% for label, value in [('HEX', color.hex), ('RGB', color.rgb), ('HSV', color.hsv)] %}
+      <div class="line"><span>{{ value }}</span><span class="tag">{{ label }}</span></div>
+    {% endfor %}
+  </div>
+  <div class="code">{{ symbol(code, ink) }}</div>
+</div>

@@ -1,0 +1,11 @@
+article { padding: 136px 76px; color: #000; line-height: 1.6;
+          background: linear-gradient(#ffffffcc 0 0), linear-gradient(to bottom right, {{ colors | join(", ") }}); }
+h1 { line-height: 1.4; margin-bottom: 32px; color: color-mix(in srgb, {{ colors[0] }} 30%, black); }
+.title, .subheading, strong { font-weight: 700; }
+.title { font-size: 64px; margin: 53px 0; }
+.subheading { font-size: 48px; margin: 48px 0; }
+.paragraph + .paragraph { margin-top: 32px; }
+.ingredient, .step { padding-left: 24px; }
+footer { margin-top: 80px; }
+.tip { margin-bottom: 80px; color: #000000d0; }
+.tip span { line-height: 1.2; }

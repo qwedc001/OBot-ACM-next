@@ -22,5 +22,6 @@ def test_hitokoto_native_permissions_aliases_help_and_delivery(separator):
         "everyone": True,
         "aliases": True,
         "shared_help": True,
+        "fun": True,
         "failure_and_recovery": True,
     }
