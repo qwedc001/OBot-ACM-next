@@ -504,6 +504,7 @@ class BoardService(Service):
     async def starred(self, context, enabled=None, name=None):
         await self.require_manage(context)
         config = await self.choose(context, name)
+        await self.require_manage(context)
         enabled = not config.options.get("show_unrated", True) if enabled is None else enabled
         if not isinstance(enabled, bool):
             raise BoardError("用法：/board starred [on|off|toggle] [配置名]。")
@@ -542,6 +543,7 @@ class BoardService(Service):
     async def configure(self, context, options, name):
         await self.require_manage(context)
         config = await self.choose(context, name)
+        await self.require_manage(context)
         options = self.validate_options(options)
         async with self.sessions() as session, session.begin():
             result = await session.execute(
