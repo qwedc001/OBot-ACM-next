@@ -17,6 +17,7 @@ from framework.integration.peeper_cli import PeeperCLIError
 from framework.integration.platforms import get_platform
 from framework.messages import Image, Message, Text
 from framework.responses import text_chunks
+from framework.services.boards import verdict_code
 
 __plugin_meta__ = PluginMetadata(
     name="训练榜单",
@@ -26,12 +27,23 @@ __plugin_meta__ = PluginMetadata(
     supported_adapters=None,
 )
 catalog.register_directory(CommandDirectory(("cp",), "算法竞赛"))
+BOARD_SHORTCUTS = {
+    alias: [action]
+    for action, aliases in (
+        ("today", ("今日题数", "today")),
+        ("yesterday", ("昨日总榜", "yesterday", "full")),
+        ("history", ("往期总榜", "往日总榜", "history")),
+        ("verdict", ("评测榜单", "verdict")),
+        ("user", ("用户", "user")),
+    )
+    for alias in aliases
+}
 board = template_command(
     CommandSpec(
         id="cp.board",
         plugin_id="cp",
         name="board",
-        aliases=("board",),
+        aliases=("board", *BOARD_SHORTCUTS),
         example_alias="board",
         summary="管理 HydroOJ 绑定并生成训练榜单；不带参数查看子指令",
         menu_label="训练榜单",
@@ -57,6 +69,7 @@ board = template_command(
         Subcommand("id", Args["uid", str]["name", str, None]),
         Subcommand("name", Args["username", str]["name", str, None]),
     ),
+    alias_arguments=BOARD_SHORTCUTS,
     priority=10,
     block=True,
 )
@@ -240,7 +253,7 @@ async def handle_board_verdict(
     verdict: str,
     name: str | None = None,
 ):
-    await send_board(bot, context, services, reply, "now", name, verdict=verdict)
+    await send_board(bot, context, services, reply, "now", name, verdict=verdict_code(verdict))
 
 
 async def send_user(bot, context, services, reply, kind, value, name):

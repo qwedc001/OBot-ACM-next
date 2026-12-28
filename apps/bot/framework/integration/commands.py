@@ -42,7 +42,7 @@ def command(spec: CommandSpec, **kwargs) -> type[Matcher]:
     return matcher
 
 
-def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs):
+def template_command(spec: CommandSpec, *patterns, compact_aliases=(), alias_arguments=None, **kwargs):
     """Use Alconna's declarative grammar, assignments and native injection."""
     from nonebot import require
 
@@ -57,6 +57,9 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs)
         raise ValueError("Template commands require ordinary command mode")
     if not set(compact_aliases) <= set(spec.aliases):
         raise ValueError("Compact aliases must be declared in the command spec")
+    alias_arguments = alias_arguments or {}
+    if not set(alias_arguments) <= set(spec.aliases):
+        raise ValueError("Shortcuts must be declared in the command spec")
     catalog.register(spec)
     namespace = Namespace(f"OBot_{spec.id}", disable_builtin_options={"help", "shortcut", "completion"})
     config.namespaces[namespace.name] = namespace
@@ -80,7 +83,9 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs)
     # Only opted-in shortcuts accept attached arguments; canonical commands and
     # English aliases retain word boundaries. Register longer aliases first.
     for alias in sorted(spec.aliases, key=len, reverse=True):
-        matcher.shortcut(alias, prefix=True, compact=alias in compact_aliases)
+        matcher.shortcut(
+            alias, prefix=True, compact=alias in compact_aliases, arguments=alias_arguments.get(alias)
+        )
 
     @matcher.handle()
     async def invalid_arguments(event: Event, result: CommandResult, reply: Reply):

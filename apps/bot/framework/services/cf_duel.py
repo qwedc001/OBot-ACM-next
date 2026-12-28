@@ -140,6 +140,8 @@ class CFDuelService(Service):
         context: RequestContext,
         rating_range: str | None = None,
         tag: str | None = None,
+        *,
+        newer_only: bool = False,
     ) -> tuple[bool, str]:
         """
         Initiate a 1v1 duel challenge.
@@ -171,6 +173,9 @@ class CFDuelService(Service):
             if r_low > r_high:
                 return False, f"难度范围下限（{r_low}）不能大于上限（{r_high}）。"
 
+        if tag and len(tag) > 64:
+            return False, "题目标签过长，请限制在 64 个字符内。"
+
         now = time.time()
         async with self.session_factory() as session, session.begin():
             # 2. Check if user already in an active or pending duel
@@ -191,6 +196,9 @@ class CFDuelService(Service):
                 status="pending",
                 rating_range=rating_range,
                 tag=tag,
+                # A pending duel has no problem yet. Carry the optional filter
+                # until the same transaction that claims the duel stores its pick.
+                problem={"newer_only": True} if newer_only else None,
                 created_at=now,
                 expires_at=now + PAIRING_EXPIRE_SECONDS,
             )
@@ -248,6 +256,7 @@ class CFDuelService(Service):
 
             duel_id = duel.id
             duel_tag = duel.tag
+            newer_only = bool((duel.problem or {}).get("newer_only"))
             duel_rating_range = duel.rating_range
             sender_handle = duel.sender_handle
             receiver_handle = handle
@@ -284,6 +293,7 @@ class CFDuelService(Service):
             p
             for p in problems
             if p.get("rating")
+            and (not newer_only or (isinstance(p.get("contestId"), int) and p["contestId"] >= 1000))
             and min_r <= p["rating"] <= max_r
             and f"{p.get('contestId')}{p.get('index')}" not in excludes
         ]
@@ -293,6 +303,8 @@ class CFDuelService(Service):
             reason_parts = []
             if duel_tag:
                 reason_parts.append(f"标签 [{duel_tag}]")
+            if newer_only:
+                reason_parts.append("比赛编号 ≥ 1000")
             if duel_rating_range:
                 reason_parts.append(f"难度 [{min_r}-{max_r}]")
             filter_desc = "及".join(reason_parts) if reason_parts else f"难度 [{min_r}-{max_r}]"

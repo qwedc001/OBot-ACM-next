@@ -38,6 +38,30 @@ ALIASES = {
     "FE": "Format Error",
     "HKD": "Hacked",
 }
+VERDICT_NAMES = {name.casefold().replace(" ", ""): code for code, name in ALIASES.items()}
+VERDICT_NAMES.update(
+    {
+        "rejected": "WA",
+        "rj": "WA",
+        "timeexceeded": "TLE",
+        "te": "TLE",
+        "memoryexceeded": "MLE",
+        "me": "MLE",
+        "outputexceeded": "OLE",
+        "oe": "OLE",
+        "challenged": "HKD",
+        "hk": "HKD",
+        "hc": "HKD",
+    }
+)
+
+
+def verdict_code(value: str) -> str:
+    key = re.sub(r"[\s_-]", "", value.casefold())
+    code = VERDICT_NAMES.get(key, key.upper())
+    if code not in ALIASES:
+        raise BoardError("评测类型可选：" + "、".join(ALIASES))
+    return code
 
 
 def _user_uid(data, value):

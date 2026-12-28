@@ -1,12 +1,12 @@
 """Targeted unit tests for AtCoder Kenkoooo problem randomizer and Nowcoder standings."""
 
-import asyncio
 from unittest.mock import AsyncMock, patch
+
 import pytest
 
 from framework.clients.atcoder import AtcoderClient
-from framework.clients.nowcoder import NowcoderClient
 from framework.clients.http import UpstreamError
+from framework.clients.nowcoder import NowcoderClient
 from framework.contracts import Actor, RequestContext, SceneKind, SceneRef
 
 
@@ -117,8 +117,8 @@ async def test_atc_pick_problem_filtering(atc_client, mock_http):
 
 @pytest.mark.asyncio
 async def test_atc_pick_problem_upstream_error(atc_client, mock_http):
-    mock_http.get_json.side_effect = Exception("Network error")
-    with pytest.raises(Exception):
+    mock_http.get_json.side_effect = UpstreamError("Network error")
+    with pytest.raises(UpstreamError, match="Network error"):
         await atc_client.pick_problem("abc", None)
 
 
@@ -205,3 +205,40 @@ async def test_nk_standings_upstream_error(nk_client, mock_http):
     }
     with pytest.raises(UpstreamError, match="invalid rankData entries"):
         await nk_client.standings(81596)
+
+
+async def test_atc_common_includes_ahc_special_excludes_all_four_series(atc_client, mock_http):
+    extra = [
+        {"id": "ahc001_a", "contest_id": "ahc001"},
+        {"id": "sponsor_a", "contest_id": "sponsor"},
+    ]
+    mock_http.get_json.side_effect = [MOCK_PROBLEMS + extra, {**MOCK_MODELS, "ahc001_a": {"difficulty": 800}}]
+    for series in ("common", "AHC"):
+        assert (await atc_client.pick_problem(series, "800"))["id"] == "ahc001_a"
+    assert (await atc_client.pick_problem("sp"))["id"] == "sponsor_a"
+    assert await atc_client.pick_problem("sp", "800") is None
+    assert mock_http.get_json.await_count == 2
+
+
+async def test_nk_search_by_name_prefers_last_started_across_categories(nk_client, mock_http):
+    from types import SimpleNamespace
+
+    def response(method, url, *, params):
+        assert method == "GET" and url.endswith("/search-detail")
+        assert params["searchName"] == "Camp A"
+        category = params["topCategoryFilter"]
+        start = {13: 5000, 14: 9000}[category]
+        html = f"""<table>
+          <tr class="js-nc-wrap-link js-item" data-json='{{"contestId":1,"contestStartTime":20000}}'></tr>
+          <tr class="js-nc-wrap-link js-item" data-json='{{"contestId":{category},"contestStartTime":{start}}}'></tr>
+        </table>"""
+        return SimpleNamespace(text=html)
+
+    mock_http.request.side_effect = response
+    with patch("framework.clients.nowcoder.time", return_value=10):
+        assert await nk_client.find_contest("Camp A") == "14"
+    with patch("framework.clients.nowcoder.time", return_value=0):
+        assert await nk_client.find_contest("Camp A") == "13"
+    assert not nk_client._search_rows("<table></table>")
+    with pytest.raises(UpstreamError):
+        nk_client._search_rows('<table><tr class="js-item" data-json="bad"></tr></table>')
