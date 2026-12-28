@@ -26,8 +26,10 @@ dependencies = [
 ocr = ["easyocr>=1.7.2,<2"]
 render = [
     "easy-pixie>=0.0.10",
+    "jinja2>=3.1.6",
     "pixie-python>=4.3.0",
     "pypinyin>=0.50,<1",
+    "takumi-py==0.5.0",
 ]
 
 [tool.nonebot]
@@ -54,7 +56,7 @@ asyncio_default_fixture_loop_scope = "function"
 target-version = "py312"
 src = ["."]
 line-length = 110
-exclude = ["third-party"]
+exclude = ["third-party", "na1co-sans"]
 extend-exclude = ["framework/views/renderer/pixie", "framework/views/renderer/html", "framework/views/renderer/svg"]
 
 # Preserve the upstream renderer source formatting and dormant modules verbatim.
@@ -68,4 +70,16 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
+# Distribute the three static faces used by cards and the font's OFL license.
+exclude = [
+    "**/na1co-sans/.git*",
+    "**/na1co-sans/source",
+    "**/na1co-sans/webfonts",
+    "**/na1co-sans/variable",
+    "**/na1co-sans/README.md",
+    "**/na1co-sans/ttf/Na1coSans-Regular.ttf",
+    "**/na1co-sans/ttf/Na1coSans-Light.ttf",
+    "**/na1co-sans/ttf/Na1coSans-ExtraBold.ttf",
+    "**/na1co-sans/ttf/Na1coSans-SemiBold.ttf",
+]
 packages = ["framework", "plugins", "web", "patches"]

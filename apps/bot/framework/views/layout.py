@@ -1,8 +1,5 @@
-"""Raster allocation limits shared by OBot-owned views."""
+"""Drawing limits exposed to the existing layout helpers."""
 
-MAX_EDGE = 8192
-MAX_PIXELS = 24_000_000
+from ..rendering.limits import MAX_EDGE, MAX_PIXELS, fits
 
-
-def fits(width: int, height: int) -> bool:
-    return 0 < width <= MAX_EDGE and 0 < height <= MAX_EDGE and width * height <= MAX_PIXELS
+__all__ = ["MAX_EDGE", "MAX_PIXELS", "fits"]

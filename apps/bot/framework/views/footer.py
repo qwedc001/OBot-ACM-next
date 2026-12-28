@@ -25,6 +25,12 @@ class CardFooter:
     are shared across renderers; height includes wrapping at narrow widths.
     """
 
+    @staticmethod
+    def lines(detail: str = "", *, page: int = 1, total: int = 1) -> tuple[str, ...]:
+        if total > 1:
+            detail = f"{detail} · 第 {page}/{total} 页"
+        return information_lines(detail)
+
     def __init__(self, width: int, *, detail: str = "", dark: bool = False):
         from easy_pixie import StyledString
 
@@ -40,7 +46,7 @@ class CardFooter:
                 max_width=width,
                 line_multiplier=1.25,
             )
-            for index, text in enumerate(information_lines(detail))
+            for index, text in enumerate(self.lines(detail))
         ]
         self.height = 28 + sum(block.height for block in self.blocks) + 10 * (len(self.blocks) - 1)
 
