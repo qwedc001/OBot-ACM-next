@@ -21,6 +21,7 @@ from ..contracts import AccessDenied, Actor, Role, SceneKind
 from ..messages import Image, Message, SendTarget, Text
 from ..models import BoardBindToken, BoardConfig, BoardSnapshot
 from ..web_url import public_origin
+from ..scene_rules import board_push_blocked
 from .base import Service
 
 PRIVATE = {SceneKind.C2C, SceneKind.DIRECT, SceneKind.WEB}
@@ -580,7 +581,8 @@ class BoardService(Service):
         logger.info("Board daily push started: enabled={}", len(configs))
         for config in configs:
             try:
-                await self._deliver_board(config)
+                if not board_push_blocked(self.settings, config.scope, config.push_target):
+                    await self._deliver_board(config)
             except Exception as error:
                 self.log_push_failure(config, error)
 

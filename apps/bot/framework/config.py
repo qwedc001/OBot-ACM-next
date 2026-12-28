@@ -23,6 +23,9 @@ class Settings(BaseModel):
     obot_public_base_url: str | None = None
     obot_board_bind_ttl: int = Field(default=900, ge=60, le=3600)
     obot_board_timezone: str = "Asia/Shanghai"
+    obot_board_excluded_scenes: frozenset[str] = frozenset()
+    obot_game_excluded_scenes: dict[str, str] = Field(default_factory=dict)
+    obot_ignored_unknown_commands: frozenset[str] = frozenset()
 
     obot_frontend_dist: Path | None = None
     obot_web_login_ttl: int = Field(default=300, ge=60, le=900)

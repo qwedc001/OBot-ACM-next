@@ -18,6 +18,7 @@ from ..catalog import CommandSpec
 from ..clients.reply import DeliveryFailed, ReplyClient
 from ..contracts import AccessDenied, RequestContext
 from ..runtime import Services, get_services
+from ..scene_rules import scene_denial
 from ..telemetry import CommandRun
 from .permissions import command_check
 from .platforms import make_context
@@ -51,7 +52,8 @@ async def prepare(bot: Bot, event: Event, matcher: Matcher):
     execution.context_ms = (time.perf_counter() - execution.started) * 1000
     if not allowed:
         execution.outcome = "denied"
-        await services.clients.reply.finish("权限不足，操作被拒绝。")
+        reason = scene_denial(services.settings, execution.context.scene, execution.spec)
+        await services.clients.reply.finish(reason or "权限不足，操作被拒绝。")
 
 
 _prepare_handler = Dependent.parse(call=prepare, allow_types=Matcher.HANDLER_PARAM_TYPES)

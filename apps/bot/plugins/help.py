@@ -13,6 +13,7 @@ from framework.integration.commands import supported_message, template_command
 from framework.integration.permissions import command_check
 from framework.messages import Image
 from framework.responses import text_chunks
+from framework.runtime import get_services
 
 __plugin_meta__ = PluginMetadata(
     name="帮助",
@@ -81,6 +82,8 @@ async def unmatched_command(bot: Bot, event: Event, state: T_State) -> bool:
         if prefix and text.startswith(prefix):
             # Echo only a bounded command token, not arbitrary arguments.
             head = text[len(prefix) :].split(maxsplit=1)
+            if head and prefix + head[0] in get_services().settings.obot_ignored_unknown_commands:
+                return False
             query = "".join(char for char in (head[0] if head else "") if char.isprintable())[:80]
             state["unmatched_command"] = (prefix, query)
             return True

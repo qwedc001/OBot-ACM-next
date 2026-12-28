@@ -68,3 +68,17 @@ Service 不接收整条指令字符串，不解析 `/help text` 或 `board bind`
 
 低层 `command` 仅保留 NoneBot 原生 command/prefix/keyword 注册，用于原生控制流和集成验证；业务模块统一采用 `template_command`。两者共用相同的 CommandSpec、权限、上下文和耗时记录，不引入另一套调度器。
 提及用户参数使用原生 Event，经 `Platform.mentioned_users` 转成通用身份对象；不要把昵称或显示 ID 当作稳定身份。whoisthis 使用独立 `$main` handler 读取提及目标，无提及时尝试 `Platform.reply_author` 返回的原生引用作者。缺少稳定身份时返回明确提示，不修改现有 TextCommandSource，也不把适配器消息类型引入通用 Plugin。
+
+## 会话中的功能开关
+
+以下三个环境设置默认均为空。会话键使用平台、机器人、会话类型和会话标识组成的完整 `SceneRef.key`，与群名或昵称无关。示例中的标识均为占位值。
+
+```dotenv
+OBOT_GAME_EXCLUDED_SCENES={"qq:example:group:study":"本群学习时段暂停游戏。"}
+OBOT_BOARD_EXCLUDED_SCENES=["qq:example:group:study","qq:example:c2c:guest"]
+OBOT_IGNORED_UNKNOWN_COMMANDS=["/otherbot","!otherbot"]
+```
+
+游戏设置的值是拒绝时返回的短提示，留空使用默认文案。榜单设置覆盖训练榜单、题数排名及这些入口的别名，并暂停对应会话的定时推送，保留原绑定和订阅。会话开关对群管、超管同样生效，帮助与执行共用检查。不同群、其他机器人和个人聊天分别配置。
+
+忽略列表只检查未匹配到指令的消息，按包含前缀的完整首词精确匹配，保留大小写。上述示例会忽略 `/otherbot ping`，仍会提示 `/otherbot2`。已经登记的指令、语法错误和权限提示照常处理。
