@@ -190,7 +190,8 @@ async def test_real_public_cards_in_worker(renderer, tmp_path):
         data = message.parts[1].source
         with Image.open(io.BytesIO(data)) as image:
             image.verify()
-            assert image.format == "PNG" and image.width == 1172 and 640 <= image.height < 8192
+            assert image.format == "PNG" and 640 <= image.height < 8192
+            assert image.width == (1304 if name == "about" else 1728)
         (tmp_path / f"{name}.png").write_bytes(data)
 
 
@@ -208,7 +209,7 @@ async def test_public_status_paginates_complete_monitor_rows(renderer):
         assert caption.content.endswith(f"{index}/{len(messages)}")
         with Image.open(io.BytesIO(picture.source)) as image:
             image.verify()
-            assert image.width == 1172 and image.height <= 8192
+            assert image.width == 1728 and image.height <= 8192
 
 
 async def test_expired_artifact_discards_partial_pages_before_safe_fallback():
@@ -226,3 +227,23 @@ async def test_expired_artifact_discards_partial_pages_before_safe_fallback():
     assert "图片暂不可用" in status and "比赛查询" in status
     assert await service.external_status(ctx) == (EXPIRED,)
     assert uptime.current.await_count == 2
+
+
+def test_uptime_titles_do_not_claim_that_paused_or_unknown_monitors_are_healthy():
+    from framework.views.ops import _heading
+
+    assert _heading({"正常"})[0] == "所有服务均正常运行"
+    assert _heading({"正常", "异常"})[0] == "部分服务异常"
+    for status in ("暂停", "未知"):
+        assert _heading({"正常", status})[0] == "外部服务状态"
+
+
+def test_uptime_preserves_the_original_daily_colour_bands_and_height_curve():
+    from framework.views.ops import _bar
+
+    assert _bar(None) == {"color": "#c7c7c7", "height": 300}
+    assert _bar(0) == {"color": "#d9363e", "height": 60}
+    assert _bar(95)["color"] == "#e8720c"
+    assert _bar(99)["color"] == "#17b45a"
+    assert _bar(100)["height"] == 300
+    assert _bar(95)["height"] < _bar(99)["height"] < 300
