@@ -98,6 +98,8 @@ async def main():
                     ("/board rank 5 testOJ", 5, "testOJ", True),
                     ("/题数排名", 20, None, False),
                     ("/题数排名 100 testOJ", 100, "testOJ", True),
+                    ("/题数排行", 20, None, False),
+                    ("/训练榜单 5 testOJ", 5, "testOJ", True),
                 ):
                     artifact = await services.clients.artifacts.create(
                         group_actor if group else actor, b"\x89PNG\r\n\x1a\nsynthetic", "image/png"
@@ -114,14 +116,18 @@ async def main():
                     "/board rank 101",
                     "/题数排名 -1",
                     "/题数排名 20 a b",
+                    "/题数排行 101 testOJ",
+                    "/训练榜单 testOJ",
                     "/board rank abc",
                 ):
                     assert await request(malformed)
                 assert rank.await_count == before
-                assert not await request("/题数排名", group=True, to_me=False)
                 assert "rank" in str(await request("/board"))
-                assert "过题数" in str(await request("/help text 题数排名"))
-                print(json.dumps({"ok": True, "oi_aliases": 9, "rank_routes": 4, "native_events": counter}))
+                for alias in ("题数排名", "题数排行", "训练榜单"):
+                    assert not await request(f"/{alias}", group=True, to_me=False)
+                    assert "过题数" in str(await request(f"/help text {alias}"))
+                assert rank.await_count == before == 6
+                print(json.dumps({"ok": True, "oi_aliases": 9, "rank_routes": before, "native_events": counter}))
         finally:
             await nonebot.get_driver()._lifespan.shutdown()
 

@@ -39,6 +39,8 @@ uv sync --extra render
 | `/board starred [on或off或toggle] [配置名]` | 管理者开启、关闭或切换打星用户显示；省略状态默认切换 |
 | `/board unbind 配置名` | 管理者解除本对话绑定并清除相关缓存 |
 
+查询题数排名推荐使用 `/board rank`。也可使用 `/题数排名`、`/题数排行` 或 `/训练榜单`，人数和配置名的顺序相同。
+
 评测类型包括 AC、WA、TLE、MLE、OLE、RE、CE、SE、FE、HKD。同一对话绑定多个配置时，查询需要指定名称。正式路径为 `/cp.board`，`/board` 是短别名；这是显式业务入口，不会自动注册其他目录或 QQ 指令面板。`/help cp` 可以查看模块说明。
 
 `/board starred off xxxOJ` 隐藏打星用户，`/board starred on xxxOJ` 恢复显示；只有一个配置时可直接 `/board starred` 切换。设置持久保存在当前个人或群配置中，立即作用于下一次生成和每日推送，不需要重新绑定，也不会删除历史快照。
