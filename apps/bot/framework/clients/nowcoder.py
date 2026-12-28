@@ -54,6 +54,37 @@ class NowcoderClient(ProfileClient):
         if search_user_name:
             params["searchUserName"] = search_user_name.strip()
 
+        first = await self._rank_page(params)
+        info = first.get("basicInfo", {})
+        pages = info.get("pageCount", 1)
+        if type(pages) is not int or pages < 0 or (pages == 0 and first["rankData"]):
+            raise UpstreamError("Nowcoder: invalid page count")
+
+        # The chat shows ten rows and tells users if more exist. Follow the
+        # advertised pages even when a filtered intermediate page is empty.
+        rows = list(first["rankData"])
+        seen = [rows.copy()]
+        for page in range(2, pages + 1):
+            if len(rows) > 10:
+                break
+            if page > 20:
+                raise UpstreamError("Nowcoder: standings page limit reached")
+            current = await self._rank_page({**params, "page": page})
+            batch = current["rankData"]
+            if batch and batch in seen:
+                raise UpstreamError("Nowcoder: repeated standings page")
+            seen.append(batch)
+            rows.extend(batch)
+
+        return {
+            "contest_id": cid,
+            "basic_info": info,
+            "rank_type": info.get("rankType", "ICPC"),
+            "rank_data": rows,
+            "problem_data": first.get("problemData", []),
+        }
+
+    async def _rank_page(self, params: dict) -> dict:
         data = await self.http.get_json(
             "https://ac.nowcoder.com/acm-heavy/acm/contest/real-time-rank-data",
             params=params,
@@ -61,30 +92,17 @@ class NowcoderClient(ProfileClient):
         if not isinstance(data, dict):
             raise UpstreamError("Nowcoder: invalid standings API response")
         if data.get("msg") != "OK":
-            err_msg = data.get("msg") or "API returned error"
-            raise UpstreamError(f"Nowcoder API error: {err_msg}")
-        if not isinstance(data.get("data"), dict):
+            raise UpstreamError("Nowcoder API error: FAIL")
+        page = data.get("data")
+        if not isinstance(page, dict):
             raise UpstreamError("Nowcoder: missing data field in standings response")
-
-        cdata = data["data"]
-        basic_info = cdata.get("basicInfo", {})
-        rank_data = cdata.get("rankData", [])
-        problem_data = cdata.get("problemData", [])
-
-        if not isinstance(rank_data, list):
-            rank_data = []
-        elif any(not isinstance(entry, dict) for entry in rank_data):
+        rows = page.get("rankData")
+        if not isinstance(rows, list) or any(not isinstance(entry, dict) for entry in rows):
             raise UpstreamError("Nowcoder: invalid rankData entries")
-        if not isinstance(basic_info, dict):
-            basic_info = {}
-
-        return {
-            "contest_id": cid,
-            "basic_info": basic_info,
-            "rank_type": basic_info.get("rankType", "ICPC"),
-            "rank_data": rank_data,
-            "problem_data": problem_data,
-        }
+        info = page.get("basicInfo", {})
+        if not isinstance(info, dict) or str(info.get("contestId", params["id"])) != params["id"]:
+            raise UpstreamError("Nowcoder: invalid standings metadata")
+        return page
 
     @staticmethod
     def format_standing_entry(standing: dict, rank_type: str = "ICPC") -> str:
