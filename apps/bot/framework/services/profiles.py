@@ -4,7 +4,7 @@ import logging
 from dataclasses import asdict
 
 from ..clients.http import UpstreamError
-from ..clients.jobs import QueueClosed, QueueFull
+from ..clients.renderer import RENDER_UNAVAILABLE
 from ..contracts import RequestContext
 from ..messages import Image, Message, Text
 from ..profiles import Profile, ProfileError
@@ -55,7 +55,7 @@ class ProfilesService(Service):
             model["avatar"] = await self.avatars.image(profile.avatar_url)
             artifact = await self.renderer.render(context.actor, "profile", model)
             data = await self.renderer.artifacts.read(context.actor, artifact.id)
-        except (ImportError, OSError, ValueError, TimeoutError, QueueFull, QueueClosed):
+        except RENDER_UNAVAILABLE:
             logger.warning("Profile image unavailable: %s", platform)
             return profile.text() + "\n图片暂不可用，已返回文字资料。"
         return Message(Text(f"{profile.platform} · {profile.handle}\n{profile.url}"), Image(data))

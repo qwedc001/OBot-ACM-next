@@ -12,9 +12,12 @@ from typing import Any, Protocol
 from framework.contracts import Actor
 
 from ..integration.processes import finish_io, process_environment, run_process
-from .artifacts import Artifact, ArtifactClient
+from .artifacts import Artifact, ArtifactClient, ArtifactUnavailable
 from .base import Client
-from .jobs import JobQueue, QueueClosed
+from .jobs import JobQueue, QueueClosed, QueueFull
+
+# Only transient drawing and file failures may fall back to an authorized text result.
+RENDER_UNAVAILABLE = (ImportError, OSError, ValueError, QueueClosed, QueueFull, ArtifactUnavailable)
 
 
 @dataclass(frozen=True)

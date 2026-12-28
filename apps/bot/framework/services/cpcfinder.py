@@ -11,7 +11,7 @@ from ..clients.cpcfinder import (
     CPCStudentDetail,
 )
 from ..clients.http import UpstreamError
-from ..clients.jobs import QueueClosed, QueueFull
+from ..clients.renderer import RENDER_UNAVAILABLE
 from ..contracts import RequestContext
 from ..messages import Image, Message, Text
 from ..profiles import Profile, ProfileSection
@@ -237,7 +237,7 @@ class CPCFinderService(Service):
             artifact = await self.renderer.render(context.actor, "profile", model)
             data = await self.renderer.artifacts.read(context.actor, artifact.id)
             return Message(Text(f"CPCFinder · {detail.name} ({detail.school_name})\n{url}"), Image(data))
-        except (ImportError, OSError, ValueError, TimeoutError, QueueFull, QueueClosed):
+        except RENDER_UNAVAILABLE:
             logger.warning("CPCFinder image render unavailable, fallback to text")
             return plain_text + "\n(卡片图片渲染暂不可用，已返回文字资料)"
 
@@ -307,7 +307,7 @@ class CPCFinderService(Service):
             artifact = await self.renderer.render(context.actor, "profile", model)
             data = await self.renderer.artifacts.read(context.actor, artifact.id)
             return Message(Text(f"CPCFinder · {school.name} 战绩档案\n{url}"), Image(data))
-        except (ImportError, OSError, ValueError, TimeoutError, QueueFull, QueueClosed):
+        except RENDER_UNAVAILABLE:
             logger.warning("CPCFinder school image render unavailable")
             return plain_text + "\n(卡片图片渲染暂不可用，已返回文字资料)"
 
