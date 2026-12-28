@@ -12,7 +12,6 @@ from framework.board import BoardError
 from framework.catalog import CommandDirectory, CommandSpec, catalog
 from framework.clients.artifacts import ArtifactUnavailable
 from framework.clients.jobs import QueueClosed, QueueFull
-from framework.clients.reply import DeliveryFailed
 from framework.integration.command_context import BotServices, CommandContext, Reply
 from framework.integration.commands import template_command
 from framework.integration.platforms import get_platform
@@ -243,6 +242,8 @@ async def handle_board_verdict(
 
 
 async def send_user(bot, context, services, reply, kind, value, name):
+    from framework.clients.reply import DeliveryFailed
+
     boards = services.boards
     query = await boards.user_query(context, kind, value, name)
     if query.uid and reply.supports(bot.adapter.get_name(), Image):
