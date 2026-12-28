@@ -20,13 +20,17 @@ type DeliveryObserver = Callable[[float, float, bool], None]
 class DeliveryFailed(Exception):
     """Safe delivery failure; only numeric SDK diagnostics are retained."""
 
-    def __init__(self, message="Message delivery failed", *, status_code=None, code=None):
+    def __init__(
+        self, message="Message delivery failed", *, status_code=None, code=None, definitely_unsent=False
+    ):
         super().__init__(message)
         self.status_code = status_code if type(status_code) is int else None
         self.code = code if type(code) is int else None
+        # An ambiguous send (including a lost HTTP response) must never be retried blindly.
+        self.definitely_unsent = definitely_unsent is True
 
     @classmethod
-    def from_exception(cls, error):
+    def from_exception(cls, error, *, definitely_unsent=False):
         values = {}
         for field in ("status_code", "code"):
             try:
@@ -34,7 +38,9 @@ class DeliveryFailed(Exception):
             except Exception:
                 value = None
             values[field] = value if type(value) is int else None
-        return cls(**values)
+        if isinstance(error, DeliveryFailed):
+            definitely_unsent = definitely_unsent or error.definitely_unsent
+        return cls(**values, definitely_unsent=definitely_unsent)
 
 
 class UnsupportedContent(ValueError):
