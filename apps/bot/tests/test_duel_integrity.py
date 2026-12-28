@@ -9,9 +9,9 @@ from sqlalchemy import select, update
 
 from framework.clients.codeforces import CodeforcesClient
 from framework.contracts import Actor, RequestContext, SceneKind, SceneRef
-from framework.models import CFBinding, CFBindingLog, CFBindingPending, CFDuel, User
+from framework.models import CFBinding, CFBindingLog, CFBindingPending, CFDuel, CFUserPtt, User
 from framework.services.cf_binding import CFBindingService
-from framework.services.cf_duel import CFDuelService
+from framework.services.cf_duel import CFDuelService, PttSystem
 
 
 def context(name, kind=SceneKind.GROUP, scene="room"):
@@ -181,3 +181,157 @@ async def test_pair_codes_skip_previously_used_values(database, service, monkeyp
     assert await challenge(service, database) == "A1B2C3"
     assert (await service.giveup(context("red")))[0]
     assert await challenge(service, database) == "D4E5F6"
+
+
+async def start(service, database):
+    code = await challenge(service, database)
+    ok, msg = await service.accept(context("blue"), code)
+    assert ok and "判负" in msg and "PTT" in msg
+    return code
+
+
+async def verify_result(database, expected, message):
+    async with database() as session:
+        duel = await session.scalar(select(CFDuel))
+        assert duel.status == "finished" and duel.outcome == expected
+        assert duel.finished_at >= duel.started_at
+        for name, delta in (("red", duel.sender_ptt_delta), ("blue", duel.receiver_ptt_delta)):
+            player = await session.get(CFUserPtt, name)
+            assert player.contest_history == [player.ptt] == [delta]
+            line = next(line for line in message.splitlines() if line.startswith(f"[{name.title()}]"))
+            assert f"PTT: {player.ptt} " in line
+
+
+@pytest.mark.parametrize(("actor", "winner"), [("red", 1), ("blue", 0)])
+async def test_forfeit_reply_after_commit_matches_the_ledger(service, database, actor, winner):
+    await start(service, database)
+    ok, msg = await service.giveup(context(actor))
+    assert ok and f"{actor.title()} 认输" in msg
+    assert not (await service.giveup(context(actor)))[0]
+    assert not (await service.finish(context(actor)))[0]
+    await verify_result(database, winner, msg)
+
+
+@pytest.mark.parametrize(
+    ("scores", "outcome"),
+    [
+        ([(True, 5), (False, 0)], 0),
+        ([(False, 0), (True, 5)], 1),
+        ([(True, 5), (True, 6)], 0),
+        ([(True, 6), (True, 5)], 1),
+        ([(True, 5), (True, 5)], 2),
+    ],
+)
+async def test_expired_orm_fields_not_used_in_finished_reply(service, client, database, scores, outcome):
+    await start(service, database)
+    client.get_problem_status.side_effect = scores
+    ok, msg = await service.finish(context("red"))
+    assert ok and ("平局" in msg) == (outcome == 2)
+    assert not (await service.finish(context("blue")))[0]
+    await verify_result(database, outcome, msg)
+
+
+async def test_racing_finish_and_forfeit_commit_only_one_result(service, client, database):
+    await start(service, database)
+    paused, resume = asyncio.Event(), asyncio.Event()
+
+    async def status(*args):
+        paused.set()
+        await resume.wait()
+        return True, 5
+
+    client.get_problem_status.side_effect = status
+    finishing = asyncio.create_task(service.finish(context("red")))
+    await asyncio.wait_for(paused.wait(), timeout=5)
+    first, second = await asyncio.gather(service.giveup(context("blue")), service.giveup(context("red")))
+    resume.set()
+    assert not (await finishing)[0]
+    assert first[0] != second[0]
+    await verify_result(database, 0 if first[0] else 1, first[1] if first[0] else second[1])
+
+
+async def test_failure_while_processing_second_player_rolls_back_everything(service, database, monkeypatch):
+    await start(service, database)
+    apply = PttSystem.apply_delta
+    calls = 0
+
+    def fail_second(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("synthetic failure")
+        return apply(*args)
+
+    monkeypatch.setattr(PttSystem, "apply_delta", staticmethod(fail_second))
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        await service.giveup(context("blue"))
+    async with database() as session:
+        duel = await session.scalar(select(CFDuel))
+        assert duel.status == "active" and duel.outcome is None
+        assert await session.scalar(select(CFUserPtt)) is None
+    ok, msg = await service.giveup(context("blue"))
+    assert ok
+    await verify_result(database, 0, msg)
+
+
+async def test_wrong_scene_cannot_finish_or_cancel(service, client, database):
+    code = await challenge(service, database)
+    other = context("red", scene="other")
+    assert not (await service.giveup(other))[0]
+    assert (await service.accept(context("blue"), code))[0]
+    assert not (await service.finish(other))[0]
+    assert not (await service.giveup(other))[0]
+    client.get_problem_status.assert_not_awaited()
+    assert (await service.giveup(context("red")))[0]
+
+
+async def test_expired_invitation_is_not_a_forfeit(service, database):
+    await challenge(service, database)
+    async with database() as session, session.begin():
+        await session.execute(update(CFDuel).values(expires_at=time.time() - 1))
+    assert not (await service.giveup(context("red")))[0]
+    async with database() as session:
+        assert (await session.scalar(select(CFDuel))).status == "expired"
+        assert await session.scalar(select(CFUserPtt)) is None
+    assert (await service.challenge(context("red")))[0]
+
+
+async def test_no_ac_warns_that_forfeiting_changes_ratings(service, client, database):
+    await start(service, database)
+    client.get_problem_status.return_value = (False, 0)
+    ok, msg = await service.finish(context("blue"))
+    assert not ok and "判负" in msg and "PTT" in msg
+    async with database() as session:
+        assert (await session.scalar(select(CFDuel))).status == "active"
+        assert await session.scalar(select(CFUserPtt)) is None
+
+
+async def test_missing_page_defers_then_complete_window_finds_earliest_ac(service, database):
+    await start(service, database)
+    async with database() as session, session.begin():
+        await session.execute(update(CFDuel).values(started_at=1000.5))
+
+    def submission(at, index="A"):
+        return {"id": at, "creationTimeSeconds": at, "problem": {"index": index}, "verdict": "OK"}
+
+    red = [submission(at, "B") for at in range(1200, 1100, -1)] + [submission(1060)]
+    blue = [submission(1120)]
+    fail = True
+
+    async def api(method, **params):
+        offset = params["from"] - 1
+        if fail and offset > 0:
+            raise TimeoutError
+        rows = red if params["handle"] == "Red" else blue
+        return rows[offset : offset + params["count"]]
+
+    service.cf_client = CodeforcesClient(None, interval=0)
+    service.cf_client._api = api
+    assert not (await service.finish(context("red")))[0]
+    async with database() as session:
+        assert (await session.scalar(select(CFDuel))).status == "active"
+        assert await session.scalar(select(CFUserPtt)) is None
+    fail = False
+    ok, msg = await service.finish(context("red"))
+    assert ok and "Red 胜" in msg and "罚时 1 min" in msg
+    await verify_result(database, 0, msg)
