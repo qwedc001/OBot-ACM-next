@@ -18,7 +18,13 @@ async def main():
         root = Path(directory)
         empty = root / "empty.env"
         empty.write_text("")
-        nonebot.init(_env_file=empty, driver="~fastapi+~httpx+~websockets", qq_bots=[], log_level="ERROR")
+        nonebot.init(
+            _env_file=empty,
+            driver="~fastapi+~httpx+~websockets",
+            qq_bots=[],
+            command_start={"/", "!"},
+            log_level="ERROR",
+        )
         from framework.config import Settings
         from framework.integration.lifecycle import install_lifecycle
         from framework.migrate import upgrade
@@ -129,7 +135,9 @@ async def main():
                 from framework.contracts import ExternalIdentity
 
                 actor = await services.identities.resolve(ExternalIdentity("qq", "app", "c2c_user", "user"))
-                group_actor = await services.identities.resolve(ExternalIdentity("qq", "app", "group_member", "user"))
+                group_actor = await services.identities.resolve(
+                    ExternalIdentity("qq", "app", "group_member", "user")
+                )
                 artifact = await services.clients.artifacts.create(
                     actor, b"\x89PNG\r\n\x1a\nsynthetic", "image/png"
                 )
@@ -155,12 +163,26 @@ async def main():
                         ("/cp.board yesterday privateOJ", "full", None, "AC"),
                         ("/board history 2026-01-01 privateOJ", "full", "2026-01-01", "AC"),
                         ("/board verdict WA privateOJ", "now", None, "WA"),
+                        ("/today privateOJ", "now", None, "AC"),
+                        ("/今日题数 privateOJ", "now", None, "AC"),
+                        ("/full privateOJ", "full", None, "AC"),
+                        ("/昨日总榜 privateOJ", "full", None, "AC"),
+                        ("/往期总榜 2026-01-01 privateOJ", "full", "2026-01-01", "AC"),
+                        ("/评测榜单 WrongAnswer privateOJ", "now", None, "WA"),
+                        ('/verdict "Time Limit Exceeded" privateOJ', "now", None, "TLE"),
+                        ("!verdict Memory-Exceeded privateOJ", "now", None, "MLE"),
+                        ("!board verdict hc privateOJ", "now", None, "HKD"),
                     ]:
                         messages = await request(invocation)
                         assert len(messages) == 2
                         assert image.await_args.args[1:] == (mode, "privateOJ")
                         assert image.await_args.kwargs == {"day": day, "verdict": verdict}
                     before = image.await_count
+                    for shortcut in ("/user bind privateOJ", "!用户 unbind privateOJ", "/today list version"):
+                        response = await request(shortcut)
+                        assert len(response) == 1 and "指令匹配失败" in str(response[0])
+                    rejected = await request("!评测榜单 not-a-verdict privateOJ")
+                    assert len(rejected) == 1 and "评测类型可选" in str(rejected[0])
                     for malformed in (
                         "/board tomorrow",
                         "/board bind",
@@ -188,6 +210,11 @@ async def main():
                     assert user.await_args.args[1:] == ("name", "Alice Smith", "privateOJ")
                     res = await request("/board user id 2 privateOJ")
                     assert any("profile" in str(msg) for msg in res)
+                    assert user.await_args.args[1:] == ("id", "2", "privateOJ")
+                    res = await request('/用户 name "Alice Smith" privateOJ')
+                    assert any("profile" in str(msg) for msg in res)
+                    assert user.await_args.args[1:] == ("name", "Alice Smith", "privateOJ")
+                    res = await request("/user id 2 privateOJ")
                     assert user.await_args.args[1:] == ("id", "2", "privateOJ")
                 assert "已注册" in str((await request("/board push status", group=True, role="admin"))[0])
                 assert "权限不足" in str((await request("/board push status", group=True))[0])

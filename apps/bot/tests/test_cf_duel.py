@@ -28,7 +28,7 @@ def mock_cf_client():
     client.get_user_submitted_problems = AsyncMock(return_value=set())
     client.get_problemset = AsyncMock(
         return_value=[
-            {"contestId": 1000, "index": "A", "name": "Problem A", "rating": 1500},
+            {"contestId": 1000, "index": "A", "name": "Problem A", "rating": 1500, "tags": ["math", "binary search", "2-sat"]},
             {"contestId": 1000, "index": "B", "name": "Problem B", "rating": 1600},
         ]
     )
@@ -273,3 +273,53 @@ async def test_duel_concurrent_settlement(cf_duel_service, mock_cf_client, datab
         assert len(ptt_a.contest_history) == 1
         assert len(ptt_b.contest_history) == 1
 
+
+
+async def test_new_filter_survives_pairing_and_is_replaced_when_claimed(cf_duel_service, mock_cf_client):
+    sender, receiver = make_context(USER_A_ID), make_context(USER_B_ID)
+    ok, _ = await cf_duel_service.challenge(sender, "1500", "math", newer_only=True)
+    assert ok
+    async with cf_duel_service.session_factory() as session:
+        duel = await cf_duel_service.get_active_duel_for_user(session, USER_A_ID)
+        code = duel.pair_code
+    old = {"contestId": 999, "index": "A", "name": "old", "rating": 1500}
+    mock_cf_client.get_problemset.return_value = [old]
+    ok, message = await cf_duel_service.accept(receiver, code)
+    assert not ok and "1000" in message
+    mock_cf_client.get_problemset.assert_awaited_with("math")
+    assert "取消" in message
+    ok, _ = await cf_duel_service.challenge(sender, "1500", "math", newer_only=True)
+    assert ok
+    async with cf_duel_service.session_factory() as session:
+        duel = await cf_duel_service.get_active_duel_for_user(session, USER_A_ID)
+        code = duel.pair_code
+    current = {**old, "contestId": 1000}
+    mock_cf_client.get_problemset.return_value = [old, current]
+    ok, _ = await cf_duel_service.accept(receiver, code)
+    assert ok
+    async with cf_duel_service.session_factory() as session:
+        duel = await cf_duel_service.get_active_duel_for_user(session, USER_A_ID)
+        assert duel.problem == current
+
+
+@pytest.mark.parametrize(
+    ("alias", "expected"),
+    [("binary-search", "binary search"), ("binary search", "binary search"), ("2-sat", "2-sat")],
+)
+async def test_duel_uses_public_tags_and_keeps_invitations_on_outage(
+    cf_duel_service, mock_cf_client, alias, expected
+):
+    sender, receiver = make_context(USER_A_ID), make_context(USER_B_ID)
+    ok, _ = await cf_duel_service.challenge(sender, "1500", alias)
+    assert ok
+    async with cf_duel_service.session_factory() as session:
+        duel = await cf_duel_service.get_active_duel_for_user(session, USER_A_ID)
+        assert duel.tag == expected
+        code = duel.pair_code
+    mock_cf_client.get_problemset.side_effect = TimeoutError
+    ok, message = await cf_duel_service.accept(receiver, code)
+    assert not ok and "稍后重试" in message
+    mock_cf_client.get_problemset.side_effect = None
+    ok, _ = await cf_duel_service.accept(receiver, code)
+    assert ok
+    mock_cf_client.get_problemset.assert_awaited_with(expected)

@@ -1,16 +1,18 @@
 """Codeforces account binding and verification service."""
 
 import logging
+import re
 import secrets
 import time
 from collections.abc import Callable
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..clients.codeforces import CodeforcesClient
+from ..clients.http import UpstreamError
 from ..contracts import RequestContext
-from ..models import CFBinding, CFBindingLog, CFBindingPending
+from ..models import CFBinding, CFBindingLog, CFBindingPending, CFDuel
 from .base import Service
 
 logger = logging.getLogger(__name__)
@@ -42,22 +44,18 @@ class CFBindingService(Service):
         """Find user_id bound to the given handle."""
         async with self.session_factory() as session:
             stmt = select(CFBinding.user_id).where(
-                CFBinding.handle.ilike(handle), CFBinding.status == "bound"
+                func.lower(CFBinding.handle) == handle.lower(), CFBinding.status == "bound"
             )
             return await session.scalar(stmt)
 
     async def get_pending_binding(self, user_id: str) -> CFBindingPending | None:
         """Get pending verification record if not expired."""
-        now = time.time()
         async with self.session_factory() as session:
-            pending = await session.get(CFBindingPending, user_id)
-            if pending:
-                if pending.expires_at < now:
-                    await session.delete(pending)
-                    await session.commit()
-                    return None
-                return pending
-            return None
+            return await session.scalar(
+                select(CFBindingPending).where(
+                    CFBindingPending.user_id == user_id, CFBindingPending.expires_at > time.time()
+                )
+            )
 
     async def start_binding(self, context: RequestContext, handle: str) -> tuple[bool, str, dict | None]:
         """
@@ -66,6 +64,10 @@ class CFBindingService(Service):
         """
         user_id = context.actor.id
         now = time.time()
+
+        handle = handle.strip()
+        if not re.fullmatch(CodeforcesClient.pattern, handle):
+            return False, CodeforcesClient.hint, None
 
         # 1. Check if user already bound
         existing_handle = await self.get_bound_handle(user_id)
@@ -84,7 +86,10 @@ class CFBindingService(Service):
             return False, f"Codeforces 账号 [{handle}] 已被其他用户绑定。", None
 
         # 3. Verify handle exists on CF
-        exists = await self.cf_client.check_user_exists(handle)
+        try:
+            exists = await self.cf_client.check_user_exists(handle)
+        except (UpstreamError, TimeoutError):
+            return False, "暂时无法核对 Codeforces 账号，请稍后重试。", None
         if not exists:
             return False, f"Codeforces 账号 [{handle}] 不存在，请检查输入拼写。", None
 
@@ -93,8 +98,14 @@ class CFBindingService(Service):
         expires_at = now + BIND_TIMEOUT_SECONDS
 
         async with self.session_factory() as session, session.begin():
-            # Delete any existing pending record for this user
-            await session.execute(delete(CFBindingPending).where(CFBindingPending.user_id == user_id))
+            # A slower existence check must not replace a newer application.
+            await session.execute(
+                delete(CFBindingPending).where(
+                    CFBindingPending.user_id == user_id, CFBindingPending.created_at <= now
+                )
+            )
+            if await session.get(CFBindingPending, user_id) or await session.get(CFBinding, user_id):
+                return False, "绑定状态已更新，请发送 /cf bind 查看。", None
             pending = CFBindingPending(
                 user_id=user_id,
                 handle=handle,
@@ -136,12 +147,17 @@ class CFBindingService(Service):
                     return True, f"你当前已绑定 Codeforces 账号: [{bound.handle}]"
                 return False, "你当前没有正在进行的绑定流程，请使用 /cf bind <handle> 发起绑定。"
 
-            if pending.expires_at < now:
-                await session.delete(pending)
+            if pending.expires_at <= now:
+                await session.execute(
+                    delete(CFBindingPending).where(
+                        CFBindingPending.user_id == user_id, CFBindingPending.expires_at <= now
+                    )
+                )
                 await session.commit()
                 return False, "绑定已超时（超过 10 分钟），请重新发起 /cf bind <handle>。"
 
             handle = pending.handle
+            token = pending.token
             created_at = pending.created_at
 
         # Verify on CF: P1A CE submission created between created_at and now + 60s
@@ -160,26 +176,35 @@ class CFBindingService(Service):
                 f"请确保使用正确账号提交，并等待几十秒评测完成后再执行 /cf bind 确认。",
             )
 
-        # Successful verification! Update DB
         async with self.session_factory() as session, session.begin():
-            # Remove pending
-            await session.execute(delete(CFBindingPending).where(CFBindingPending.user_id == user_id))
-
-            # Upsert or save binding
-            binding = await session.get(CFBinding, user_id)
-            if binding:
-                binding.handle = handle
-                binding.status = "bound"
-                binding.updated_at = now
-            else:
-                binding = CFBinding(
+            # Claim the exact application we verified, in the same transaction as the binding.
+            now = time.time()
+            claimed = await session.execute(
+                delete(CFBindingPending).where(
+                    CFBindingPending.user_id == user_id,
+                    CFBindingPending.token == token,
+                    CFBindingPending.handle == handle,
+                    CFBindingPending.created_at == created_at,
+                    CFBindingPending.expires_at > now,
+                )
+            )
+            if claimed.rowcount != 1:
+                return False, "绑定申请已变更或超时，请重新确认。"
+            if await session.get(CFBinding, user_id):
+                return False, "当前账号已有绑定，请先解绑。"
+            if await session.scalar(
+                select(CFBinding.user_id).where(func.lower(CFBinding.handle) == handle.lower())
+            ):
+                return False, f"Codeforces 账号 [{handle}] 已被其他用户绑定。"
+            session.add(
+                CFBinding(
                     user_id=user_id,
                     handle=handle,
                     status="bound",
                     created_at=now,
                     updated_at=now,
                 )
-                session.add(binding)
+            )
 
             # Audit log
             log = CFBindingLog(
@@ -210,6 +235,11 @@ class CFBindingService(Service):
                 return False, "你当前尚未绑定任何 Codeforces 账号，无需解绑。"
 
             old_handle = binding.handle
+            await session.execute(
+                update(CFDuel)
+                .where(CFDuel.sender_id == user_id, CFDuel.status == "pending")
+                .values(status="canceled")
+            )
             await session.delete(binding)
 
             # Audit log

@@ -1,7 +1,9 @@
 """Nowcoder ACM profiles, including teams; no per-member or history fanout."""
 
 import asyncio
+import json
 from dataclasses import replace
+from time import time
 
 from ..profiles import Profile, ProfileNotFound, ProfileSection, clean, number
 from ._contests import nowcoder_contests
@@ -24,6 +26,45 @@ class NowcoderClient(ProfileClient):
 
         groups = await asyncio.gather(category(13, "牛客系列赛"), category(14, "高校比赛"))
         return tuple({c.key: c for group in groups for c in group}.values())
+
+    async def find_contest(self, name: str) -> str | None:
+        """Search both legacy categories, including contests outside the recent list."""
+
+        async def search(category):
+            response = await self.http.request(
+                "GET",
+                "https://ac.nowcoder.com/acm-heavy/acm/contest/search-detail",
+                params={"searchName": name, "topCategoryFilter": category},
+            )
+            return await asyncio.to_thread(self._search_rows, response.text)
+
+        groups = await asyncio.gather(search(13), search(14))
+        candidates = {key: start for group in groups for key, start in group}
+        if not candidates:
+            return None
+        if name.strip() in candidates:
+            return name.strip()
+        now = time()
+        # Prefer the most recent started contest; otherwise the nearest future one.
+        return min(candidates, key=lambda key: (candidates[key] > now, abs(now - candidates[key]), key))
+
+    @staticmethod
+    def _search_rows(html):
+        root = document(html)
+        rows = root.xpath("//tr[contains(concat(' ', normalize-space(@class), ' '), ' js-item ')]")
+        if not rows and (not root.xpath("//table") or root.xpath("//table//tr[td]")):
+            raise UpstreamError("Nowcoder: unexpected contest search page")
+        candidates = []
+        try:
+            for row in rows:
+                data = json.loads(row.get("data-json"))
+                cid = str(data["contestId"])
+                if not cid.isascii() or not cid.isdecimal() or cid.startswith("0") or len(cid) > 12:
+                    raise ValueError
+                candidates.append((cid, int(data["contestStartTime"]) / 1000))
+        except (TypeError, ValueError, OverflowError, KeyError):
+            raise UpstreamError("Nowcoder: invalid contest search result") from None
+        return candidates
 
     async def _fetch(self, handle: str) -> Profile:
         profile = await self._basic(handle)
@@ -54,6 +95,37 @@ class NowcoderClient(ProfileClient):
         if search_user_name:
             params["searchUserName"] = search_user_name.strip()
 
+        first = await self._rank_page(params)
+        info = first.get("basicInfo", {})
+        pages = info.get("pageCount", 1)
+        if type(pages) is not int or pages < 0 or (pages == 0 and first["rankData"]):
+            raise UpstreamError("Nowcoder: invalid page count")
+
+        # The chat shows ten rows and tells users if more exist. Follow the
+        # advertised pages even when a filtered intermediate page is empty.
+        rows = list(first["rankData"])
+        seen = [rows.copy()]
+        for page in range(2, pages + 1):
+            if len(rows) > 10:
+                break
+            if page > 20:
+                raise UpstreamError("Nowcoder: standings page limit reached")
+            current = await self._rank_page({**params, "page": page})
+            batch = current["rankData"]
+            if batch and batch in seen:
+                raise UpstreamError("Nowcoder: repeated standings page")
+            seen.append(batch)
+            rows.extend(batch)
+
+        return {
+            "contest_id": cid,
+            "basic_info": info,
+            "rank_type": info.get("rankType", "ICPC"),
+            "rank_data": rows,
+            "problem_data": first.get("problemData", []),
+        }
+
+    async def _rank_page(self, params: dict) -> dict:
         data = await self.http.get_json(
             "https://ac.nowcoder.com/acm-heavy/acm/contest/real-time-rank-data",
             params=params,
@@ -61,41 +133,28 @@ class NowcoderClient(ProfileClient):
         if not isinstance(data, dict):
             raise UpstreamError("Nowcoder: invalid standings API response")
         if data.get("msg") != "OK":
-            err_msg = data.get("msg") or "API returned error"
-            raise UpstreamError(f"Nowcoder API error: {err_msg}")
-        if not isinstance(data.get("data"), dict):
+            raise UpstreamError("Nowcoder API error: FAIL")
+        page = data.get("data")
+        if not isinstance(page, dict):
             raise UpstreamError("Nowcoder: missing data field in standings response")
-
-        cdata = data["data"]
-        basic_info = cdata.get("basicInfo", {})
-        rank_data = cdata.get("rankData", [])
-        problem_data = cdata.get("problemData", [])
-
-        if not isinstance(rank_data, list):
-            rank_data = []
-        elif any(not isinstance(entry, dict) for entry in rank_data):
+        rows = page.get("rankData")
+        if not isinstance(rows, list) or any(not isinstance(entry, dict) for entry in rows):
             raise UpstreamError("Nowcoder: invalid rankData entries")
-        if not isinstance(basic_info, dict):
-            basic_info = {}
-
-        return {
-            "contest_id": cid,
-            "basic_info": basic_info,
-            "rank_type": basic_info.get("rankType", "ICPC"),
-            "rank_data": rank_data,
-            "problem_data": problem_data,
-        }
+        info = page.get("basicInfo", {})
+        if not isinstance(info, dict) or str(info.get("contestId", params["id"])) != params["id"]:
+            raise UpstreamError("Nowcoder: invalid standings metadata")
+        return page
 
     @staticmethod
     def format_standing_entry(standing: dict, rank_type: str = "ICPC") -> str:
         """Format a single standing record into readable text."""
-        ranking = standing.get("ranking", "?")
-        user_name = standing.get("userName", "未知")
-        school = standing.get("school", "")
+        ranking = clean(standing.get("ranking", "?"), 12)
+        user_name = clean(standing.get("userName", "未知"), 64)
+        school = clean(standing.get("school", ""), 64)
         school_str = f" @{school}" if school else ""
         is_team = bool(standing.get("team"))
         participate_type = "团队" if is_team else "个人"
-        ac_count = standing.get("acceptedCount", 0)
+        ac_count = clean(standing.get("acceptedCount", 0), 12)
 
         if rank_type == "ICPC":
             penalty_ms = standing.get("penaltyTime", 0)
@@ -105,13 +164,10 @@ class NowcoderClient(ProfileClient):
                 penalty_min = 0
             score_info = f"罚时 {penalty_min}"
         else:
-            total_score = standing.get("totalScore", 0)
+            total_score = clean(standing.get("totalScore", 0), 20)
             score_info = f"总分 {total_score}"
 
-        return (
-            f"#{ranking} {user_name}{school_str}\n"
-            f"{participate_type}，通过 {ac_count} 题，{score_info}"
-        )
+        return f"#{ranking} {user_name}{school_str}\n{participate_type}，通过 {ac_count} 题，{score_info}"
 
     async def _basic(self, handle):
         response = await self.http.request(
