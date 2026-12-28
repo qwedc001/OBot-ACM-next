@@ -13,12 +13,12 @@
 三条指令的 `user` 子指令均保留 `identity`、`id`、`card`、`info` 别名，与旧指令兼容。参数缺失或格式不正确返回用法；牛客仅接受数字 UID。`/help cp` 与 dashboard 指令目录自动使用同一份声明。不自动发布 QQ 菜单。
 
 - `plugins/profiles.py`：声明三个模板，每个平台一个 handler，负责收发消息，不含抓取或渲染逻辑。
-- `framework/profiles.py`：不可变资料模型、公开查询错误与文字展示。字段不依赖 NoneBot、QQ 或 pixie。
+- `framework/profiles.py`：不可变资料模型、公开查询错误与文字展示。字段不依赖 NoneBot、QQ 或 Takumi。
 - `framework/clients/{codeforces,atcoder,nowcoder}.py`：各自校验标识、访问固定官方站点、解析为统一模型；不互相调用。HTML 解析放到线程，避免阻塞事件循环。
 - `framework/clients/_cache.py`：资料与头像复用的有限成功缓存、同键请求合并、超时和生命周期；不存数据库、不缓存失败。`_profiles.py` 仅保留资料查询基类与解析工具。Codeforces 对所有 API 调用共享频率限制。
 - `framework/clients/avatars.py`：异步下载白名单站点的头像，并在线程中解码、裁切与标准化；与资料查询、绘图互不耦合。
 - `framework/services/profiles.py`：查询、图片/文字选择、渲染故障降级。通过动态发现接入，网页未来可复用其查询接口。
-- `framework/views/profile.py`：模型到原版配色的转换；`_profile.py` 在绘图线程加载 Pixie，移植原版头像、Rating 色带、统一字号指标格与详情分节；`footer.py` 提供统一信息区。
+- `framework/views/profile.py`：映射段位配色和展示字段，测量指标字号。`views/templates/profile/` 布局头像、Rating 色带、指标格与详情分节，`CardRenderer` 拼入统一信息区。
 
 ## 字段与取舍
 
@@ -34,7 +34,7 @@ AtCoder 展示头像、当前／最高 Rating、最高段位与晋级提示、�
 
 成功资料缓存 60 秒、每平台最多 128 项；同账号并发只请求一次，不同账号可并行，CF 全部 API 共享至少 2.1 秒的请求间隔。每平台最多 32 个未完成查询、单次资料总超时 30 秒、补充接口最多 15 秒；取消某个等待者不取消其他等待者的查询，关闭 Client 时清理全部后台任务。缓存仅在当前进程中存在。
 
-头像成功缓存一小时、最多 128 项，单次超时 8 秒；仅允许配置在代码中的平台公共图片域名、HTTPS 和标准端口，不携带凭据、不跟随重定向。下载以流式累计限制 2 MiB，解码限制 1600 万像素，在线程中生成 176×176 PNG。头像下载、解码失败不影响其余资料；Pixie 绘图继续由 RenderClient 串行工作线程执行，避免原生库并发访问。
+头像成功缓存一小时、最多 128 项，单次超时 8 秒；仅允许配置在代码中的平台公共图片域名、HTTPS 和标准端口，不携带凭据、不跟随重定向。下载以流式累计限制 2 MiB，解码限制 1600 万像素，在线程中生成 176×176 PNG。头像下载、解码失败不影响其余资料。RenderClient 在独立子进程内加载 Takumi，进程间隔离原生对象。
 
 不存在、输入错误、平台不可用分别反馈；反爬页、登录页、结构变更不能误报为不存在。图片能力缺失、绘图依赖不可用或队列繁忙时返回同一份文字资料。HTTP 错误日志不包含完整响应、凭据或用户查询参数。
 
@@ -47,3 +47,26 @@ AtCoder 展示头像、当前／最高 Rating、最高段位与晋级提示、�
 5. 运行现有回归检查。真实平台公开账号只用于单独的手动联网验证，不作为单元测试依赖。
 
 参考：[CF API 与频率限制](https://codeforces.com/apiHelp)、[AtCoder 公开主页](https://atcoder.jp/users/tourist?lang=en)、[牛客公开主页](https://ac.nowcoder.com/acm/contest/profile/329687984)；旧项目 `src/platform/online/` 与 `src/render/pixie/render_user_card.py`。
+
+## 单场战绩与旧指令
+
+| 目的 | 示例 | 行为 |
+| --- | --- | --- |
+| CF 单场成绩 | `/cf standing tourist 2057` | `stand`、`standings`、`status` 同义。区分账号不存在、比赛不存在、没有参赛记录和接口不可用。练习记录只显示通过与失败次数。 |
+| CF 最近提交与账号 | `/cf recent tourist 99`、`/cf bind` | 数量 1–99，默认 5，长消息按行分段。已绑定用户可查看自己的潜力值和对战数。 |
+| CF 对战和选题 | `/cf duel start dp 1600-1800 new`、`/cf prob dp 1600-1800 new` | 也支持 `duel challenge 1600-1800 dp new`。两个顺序共用筛选校验，`new` 要求比赛编号至少为 1000。配对前筛选标志存在待接受对战的题目字段中，选题后用实际题目替换。旧空记录视为没有这一限制。 |
+| CF 图标 | `/cf logo` 或 `/cf icon` | 发送原版引用的站点图标，不添加信息区。纯文字平台发送链接。资源由第三方维护。 |
+| AtCoder 选题 | `/atc prob common 800-1200`、`/atc prob sp` | `common` 含 abc、arc、agc、ahc，`sp` 为其余赛事，`all` 或省略类型时不限。指定难度时跳过未评级题。沿用 AtCoder Problems 数据，难度和题库覆盖可能与旧版不同。两平台选题都保留可点击的原题链接。 |
+| 牛客榜单 | `/nk standing 98765 Alice`、`/nc status Alice "牛客暑期多校"` | 首项为数字时优先解释成比赛 ID。按名字检索牛客系列赛和高校比赛，优先选最近已开始的比赛，均未开始时选最近将开始的一场，显示最终编号。纯数字用户名可用 `/nk standing-name 1234 "牛客暑期多校"`。每次最多展示十条。 |
+| 平台比赛 | `/cf contest`、`/atc contests`、`/nk contest` | 各自复用 `/contest recent <来源>` 的列表、分页和文字降级。 |
+| XCPC 选手 | `/icpc 选手 学校` | `cpc`、`xcpc`、`cpcfinder`、`xcpcfinder`、`cpcfind`、`xcpcfind`、`cpcfd`、`xcpcfd`、`acm`、`icpc`、`ccpc` 和 `大学生程序设计竞赛` 共用同一查询。 |
+
+抽题成功后，`/cf prob`、`/rand cf`、`/atc prob` 和 `/rand atc` 会在原有文字和链接旁附上题目二维码。`/cf bind <账号>` 发起验证时只把提交页网址写入二维码，账号和验证说明留在原有文字中。平台不支持图片、绘图失败或确定图片未发送时，仍会收到本次选中的文字。发送结果不明时不会重试，也不会重新选题或重复发起绑定。
+
+每条消息只执行一个操作。并列的子命令、位置查询和子命令混用时会提示用法。多词学校、题目标签、比赛名等含空格或子命令词的参数请用英文双引号括起，例如 `/cpc Alice "school test"`。
+
+CF、牛客查询合并相同的并发请求，结果短存 20 秒，基础查询总时限 18 秒。CF 接口沿用共享限流。仅个人正式参赛尝试追加表现分和 Rating，按比赛共享 60 秒缓存，补充查询限时 12 秒。已公布成绩直接显示官方分差。比赛进行中或赛后暂未公布时，按当前正式榜和赛前分数估算并注明“预测”。算法沿用旧版 Carrot/TLE 的胜率、并列末位和校正规则，按需在线程内计算。结果不涵盖团体赛、参赛名单不完整或超过 25,000 人的比赛。补充接口失败仍返回基础排名，预测可能随封榜、重测及实际计分资格而改变。
+
+### 训练榜单快捷入口
+
+`/今日题数`、`/today` 对应 `/board today`，`/昨日总榜`、`/yesterday`、`/full` 对应 `/board yesterday`，`/往期总榜`、`/往日总榜`、`/history` 对应 `/board history`。另有 `/用户`、`/user` 和 `/评测榜单`、`/verdict`，例如 `/用户 name "Alice Smith" xxxOJ`、`/verdict WrongAnswer xxxOJ`。支持长评测名以及 AC、WA 等缩写，忽略大小写、空格、下划线和短横线。未知评测名会提示可用类型，避免模糊匹配误查其他榜单。快捷入口继续使用原本的场景、配置归属与权限校验。

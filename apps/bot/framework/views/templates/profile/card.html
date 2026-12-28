@@ -1,0 +1,33 @@
+<div class="profile">
+  <section>
+    <div class="identity">
+      {% if avatar %}<img class="avatar" src="{{ avatar }}">{% endif %}
+      <div class="identity-text">
+        <div class="platform">{{ symbol }}<span>{{ platform }} ID</span></div>
+        <div class="handle">{{ handle }}</div>
+      </div>
+    </div>
+    {% if social %}<p class="social">{{ social | join(" · ") }}</p>{% endif %}
+    {% if timeline %}<p class="timeline">{{ timeline | join(" · ") }}</p>{% endif %}
+  </section>
+  <section class="band">
+    <p class="band-label">比赛 Rating</p>
+    <div class="rating-row">
+      <div class="rating" style="font-size:{{ rating_size }}px">{{ rating }}</div>
+      <div class="rank">
+        {% if rank %}<span class="badge" style="font-size:{{ rank_size }}px">{{ rank }}</span>{% endif %}
+        {% if note %}<span class="note">{{ note }}</span>{% endif %}
+      </div>
+    </div>
+  </section>
+  {% if metrics %}
+  <section class="metrics" style="grid-template-columns:repeat({{ columns }},1fr)">
+    {% for label, value in metrics %}
+      <div class="metric"><b style="font-size:{{ metric_size }}px">{{ value }}</b><p>{{ label }}</p></div>
+    {% endfor %}
+  </section>
+  {% endif %}
+  {% for title, lines in sections %}
+  <section class="detail"><h2>{{ title }}</h2>{% for line in lines %}<p>{{ line }}</p>{% endfor %}</section>
+  {% endfor %}
+</div>

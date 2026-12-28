@@ -8,6 +8,7 @@ import secrets
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
+from unicodedata import category, normalize
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -37,6 +38,67 @@ ALIASES = {
     "FE": "Format Error",
     "HKD": "Hacked",
 }
+VERDICT_NAMES = {name.casefold().replace(" ", ""): code for code, name in ALIASES.items()}
+VERDICT_NAMES.update(
+    {
+        "rejected": "WA",
+        "rj": "WA",
+        "timeexceeded": "TLE",
+        "te": "TLE",
+        "memoryexceeded": "MLE",
+        "me": "MLE",
+        "outputexceeded": "OLE",
+        "oe": "OLE",
+        "challenged": "HKD",
+        "hk": "HKD",
+        "hc": "HKD",
+    }
+)
+
+
+def verdict_code(value: str) -> str:
+    key = re.sub(r"[\s_-]", "", value.casefold())
+    code = VERDICT_NAMES.get(key, key.upper())
+    if code not in ALIASES:
+        raise BoardError("评测类型可选：" + "、".join(ALIASES))
+    return code
+
+
+def _user_uid(data, value):
+    """Accept a name only when all best matches identify the same user."""
+
+    def visible(name):
+        text = "".join(c for c in name if category(c) != "Cf" and c not in "\ufe0e\ufe0f")
+        return " ".join(normalize("NFC", text).split())
+
+    users = defaultdict(set)
+    for rows in (data["rankings"], data["submissions"]):
+        for row in rows:
+            user = row["user"]
+            users[visible(user["name"])].add(str(user["uid"]))
+    query = visible(value)
+    if not query:
+        return None
+    # Only the official renderer knows its shortened labels and UID decorations.
+    if "…" in query or re.search(r"\(UID [^)]+\)\**$", query):
+        raise BoardError("名称带有省略号或 UID 标记，请使用 UID 查询。")
+    matches = users.get(query, set())
+    if not matches:
+        matcher = difflib.SequenceMatcher(b=query)
+        best = 0.4
+        for name, uids in users.items():
+            matcher.set_seq1(name)
+            if matcher.real_quick_ratio() < best or matcher.quick_ratio() < best:
+                continue
+            score = matcher.ratio()
+            if score > best:
+                best = score
+                matches.clear()
+            if score == best:
+                matches.update(uids)
+    if len(matches) > 1:
+        raise BoardError("名称匹配到多个用户，请使用 UID 查询。")
+    return next(iter(matches), None)
 
 
 class BoardService(Service):
@@ -329,84 +391,104 @@ class BoardService(Service):
                 )
             return {"day": day, "captured_at": captured_at, "payload": payload}
 
-    async def image(self, context, mode, name=None, *, day=None, verdict="AC"):
-        config = await self.choose(context, name)
-        artifact = await self.image_for_config(context.actor, config, mode, day=day, verdict=verdict)
+    async def _check_config(self, context, name, config):
         latest = await self.choose(context, name)
         if latest.id != config.id or latest.revision != config.revision or latest.options != config.options:
             raise BoardError("配置已改变，请重新查询榜单。")
+
+    async def image(self, context, mode, name=None, *, day=None, verdict="AC"):
+        config = await self.choose(context, name)
+        artifact = await self.image_for_config(context.actor, config, mode, day=day, verdict=verdict)
+        await self._check_config(context, name, config)
         return artifact
 
     async def image_for_config(self, actor, config, mode, *, day=None, verdict="AC"):
-        now = datetime.now(ZoneInfo(self.settings.obot_board_timezone))
-        target = day_string(day) if day else (now.date() - timedelta(days=mode == "full")).isoformat()
-        if target > now.date().isoformat():
+        zone = ZoneInfo(self.settings.obot_board_timezone)
+        today = datetime.now(zone).date()
+        target = day_string(day) if day else (today - timedelta(days=mode == "full")).isoformat()
+        if target > today.isoformat():
             raise BoardError("不能查询未来日期的榜单。")
         verdict = verdict.upper()
         if verdict not in ALIASES:
             raise BoardError("评测类型可选：" + "、".join(ALIASES))
-        historical = target < (now.date() - timedelta(days=1)).isoformat()
-        # --now owns today's login/collection. Seed yesterday's cache so the
-        # official CLI can calculate ranks without re-fetching a fixed baseline.
-        baseline = (now.date() - timedelta(days=1)).isoformat() if mode == "now" else target
-        snapshots = [await self.snapshot(config, baseline, historical=historical)]
-        if mode == "full":
-            next_day = (datetime.fromisoformat(target).date() + timedelta(days=1)).isoformat()
-            snapshots.append(await self.snapshot(config, next_day, historical=historical))
-        model = {
-            "name": config.name,
-            "mode": mode,
-            "day": target,
-            "verdict": verdict,
-            "snapshots": snapshots,
-            "timezone": self.settings.obot_board_timezone,
-            "show_unrated": config.options.get("show_unrated", True),
-        }
         if mode == "now":
-            model.update(
-                host=config.host,
-                credentials=await self.credentials.decrypt(config.credentials),
-                exclude_uid=config.options.get("exclude_uid", []),
-                exclude_before=config.options.get("exclude_before", "1970-01-01"),
-            )
-        return await self.peeper.render(actor, model)
+            return await self._live_image(actor, config, mode, day=target, verdict=verdict)
+
+        historical = target < (today - timedelta(days=1)).isoformat()
+        snapshot = await self.snapshot(config, target, historical=historical)
+        snapshots = [snapshot]
+        # --full DATE uses that day's ranking within four local hours of the
+        # following midnight. Outside that window it needs the next snapshot.
+        midnight = datetime.fromisoformat(target) + timedelta(days=1)
+        captured = datetime.fromtimestamp(snapshot["captured_at"], zone).replace(tzinfo=None)
+        if target < today.isoformat() and abs(captured - midnight) > timedelta(hours=4):
+            snapshots.append(await self.snapshot(config, midnight.date().isoformat(), historical=historical))
+        return await self.peeper.render(
+            actor,
+            {
+                "name": config.name,
+                "mode": mode,
+                "day": target,
+                "verdict": verdict,
+                "snapshots": snapshots,
+                "timezone": self.settings.obot_board_timezone,
+                "show_unrated": config.options.get("show_unrated", True),
+            },
+        )
+
+    async def _live_image(self, actor, config, mode, **query):
+        # --now, --rank and user cards refresh today from the same yesterday seed.
+        zone = self.settings.obot_board_timezone
+        yesterday = (datetime.now(ZoneInfo(zone)).date() - timedelta(days=1)).isoformat()
+        return await self.peeper.render(
+            actor,
+            {
+                "name": config.name,
+                "mode": mode,
+                **query,
+                "snapshots": [await self.snapshot(config, yesterday)],
+                "timezone": zone,
+                "host": config.host,
+                "credentials": await self.credentials.decrypt(config.credentials),
+                "show_unrated": config.options.get("show_unrated", True),
+                "exclude_uid": config.options.get("exclude_uid", []),
+                "exclude_before": config.options.get("exclude_before", "1970-01-01"),
+            },
+        )
+
+    async def rank_image(self, context, limit=20, name=None):
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 5 <= limit <= 100:
+            raise BoardError("参数错误，请输入 [5, 100] 内的整数。")
+        config = await self.choose(context, name)
+        artifact = await self._live_image(context.actor, config, "rank", limit=limit)
+        await self._check_config(context, name, config)
+        return artifact
 
     async def user_image(self, context, kind, value, name=None):
         if kind not in {"id", "name"}:
             raise BoardError("用法：/board user id 用户ID 或 /board user name 用户名。")
+        if kind == "id" and not re.fullmatch(r"[0-9]{1,9}", str(value)):
+            raise BoardError("用户 ID 应为不超过 9 位的正整数。")
         config = await self.choose(context, name)
-        today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
-        snapshots = [await self.snapshot(config, today)]
-        model = {
-            "name": config.name,
-            "mode": "user",
-            "kind": kind,
-            "value": value,
-            "snapshots": snapshots,
-            "timezone": self.settings.obot_board_timezone,
-            "host": config.host,
-            "credentials": await self.credentials.decrypt(config.credentials),
-        }
-        return await self.peeper.render(context.actor, model)
+        artifact = await self._live_image(context.actor, config, "user", kind=kind, value=value)
+        await self._check_config(context, name, config)
+        return artifact
 
     async def user(self, context, kind, value, name=None):
         config = await self.choose(context, name)
+        today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
+        data = None
         if kind == "name":
-            today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
             data = (await self.snapshot(config, today))["payload"]
-            users = {
-                item["user"]["name"]: item["user"]["uid"]
-                for item in [*data["rankings"], *data["submissions"]]
-            }
-            matches = difflib.get_close_matches(value, users, n=1, cutoff=0.4)
-            if not matches:
+            value = await asyncio.to_thread(_user_uid, data, value)
+            if value is None:
                 return "未找到该用户。"
-            value = users[matches[0]]
         elif kind != "id":
             raise BoardError("用法：/board user id 用户ID 或 /board user name 用户名。")
         result = await self.hydro.user(config.host, await self.credentials.decrypt(config.credentials), value)
-        today = datetime.now(ZoneInfo(self.settings.obot_board_timezone)).date().isoformat()
-        data = (await self.snapshot(config, today))["payload"]
+        if data is None:
+            data = (await self.snapshot(config, today))["payload"]
+        await self._check_config(context, name, config)
         submissions = [row for row in data["submissions"] if row["user"]["uid"] == str(value)]
         if submissions:
             result += f"\n\n今日提交：{len(submissions)} 次\n平均分：{sum(row['score'] for row in submissions) / len(submissions):.2f}\nAC率：{sum(row['verdict'] == 'Accepted' for row in submissions) / len(submissions):.2%}"

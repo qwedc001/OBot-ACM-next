@@ -1,0 +1,10 @@
+body { background: #000; }
+article { background: {{ colors[0] }}; color: {{ "#fcfcfc" if dark else "#121212" }};
+          padding: 120px 144px 84px; }
+h1 { font-size: 48px; margin-bottom: 52px; }
+h2 { font-size: 144px; margin-bottom: 60px; }
+.measurements { display: flex; justify-content: space-between; }
+.line { display: flex; align-items: flex-start; gap: 32px; font-size: 72px; min-height: 143px; }
+.tag { font-size: 48px; margin-top: 24px; }
+.code { margin-top: 101px; margin-right: -23px; }
+footer { margin-top: 32px; }

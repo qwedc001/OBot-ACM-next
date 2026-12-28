@@ -1,3 +1,13 @@
+[submodule "third-party/obot-dazs"]
+	path = third-party/obot-dazs
+	url = https://github.com/Floating-Ocean/OBot-Dazs.git
 [submodule "third-party/peeper-board-generator"]
 	path = third-party/peeper-board-generator
 	url = https://github.com/qwedc001/Peeper-Board-Generator.git
+[submodule "apps/bot/framework/views/assets/na1co-sans"]
+	path = apps/bot/framework/views/assets/na1co-sans
+	url = https://github.com/Floating-Ocean/na1co-sans.git
+	shallow = true
+[submodule "third-party/obot-color-rand"]
+	path = third-party/obot-color-rand
+	url = https://github.com/Floating-Ocean/OBot-Color-Rand.git

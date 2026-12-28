@@ -4,6 +4,7 @@ import asyncio
 import difflib
 import logging
 import random
+import re
 
 from ..clients._cache import AsyncCache
 from ..clients.codeforces import CodeforcesClient
@@ -220,7 +221,7 @@ class CFProblemService(Service):
             f"标签: {tags}\n"
             f"难度: *{rating}"
         )
-        return True, content, chosen
+        return True, content, {**chosen, "url": prob_url}
 
     async def get_recent_submissions(self, handle: str, count: int = 5) -> tuple[bool, str]:
         """
@@ -228,7 +229,10 @@ class CFProblemService(Service):
         Returns: (success: bool, message: str)
         """
         handle = handle.strip()
-        count = max(1, min(count, 50))
+        if not re.fullmatch(CodeforcesClient.pattern, handle):
+            return False, CodeforcesClient.hint
+        if not 1 <= count <= 99:
+            return False, "提交数量须为 1–99 之间的整数。"
         try:
             submissions = await self.cf_client.get_user_submissions(handle, count=count)
         except ProfileNotFound:

@@ -65,10 +65,16 @@ async def pinned_https_proxy(host: str, addresses: list[str]):
     server = await asyncio.start_server(connect, "127.0.0.1", 0, limit=8192)
     port = server.sockets[0].getsockname()[1]
     try:
+        # requests and libcurl use different variable precedence. In particular,
+        # libcurl ignores uppercase HTTP_PROXY for plain HTTP redirects.
+        proxy = f"http://127.0.0.1:{port}"
         yield {
-            "HTTPS_PROXY": f"http://127.0.0.1:{port}",
-            "HTTP_PROXY": f"http://127.0.0.1:{port}",
+            "HTTPS_PROXY": proxy,
+            "https_proxy": proxy,
+            "HTTP_PROXY": proxy,
+            "http_proxy": proxy,
             "NO_PROXY": "",
+            "no_proxy": "",
         }
     finally:
         server.close()

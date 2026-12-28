@@ -103,6 +103,7 @@ async def test_pick_problem_all_conditions(cf_problem_service, mock_cf_client, s
     assert "[Codeforces] 随机选题" in msg
     assert "P" in msg
     assert "https://codeforces.com/contest/" in msg
+    assert prob["url"] in msg and "url" not in sample_problemset[0]
 
     # 2. Pick by tag
     ok, msg, prob = await cf_problem_service.pick_problem(tag="math")

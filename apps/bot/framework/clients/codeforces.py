@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from time import monotonic, time
 from urllib.parse import quote
 
+from ..cf_rating import MAX_PLAYERS, RatingField
 from ..profiles import PROFILE_TIMEZONE, Profile, ProfileNotFound, ProfileSection, clean, date_text
 from ._contests import codeforces_contests
 from ._profiles import ProfileClient, optional
@@ -25,6 +26,7 @@ VERDICTS = {
 
 
 class CodeforcesClient(ProfileClient):
+    logo_url = "https://codeforces.org/s/24321/images/codeforces-sponsored-by-ton.png"
     pattern = r"[A-Za-z0-9_.-]{1,24}"
     hint = "CF 账号应为不超过 24 位的英文字母、数字、下划线、点或短横线。"
 
@@ -34,10 +36,45 @@ class CodeforcesClient(ProfileClient):
 
     async def check_user_exists(self, handle: str) -> bool:
         try:
-            await self._api("user.info", handles=handle)
-            return True
+            users = await self._api("user.info", handles=handle)
+            if not isinstance(users, list):
+                raise UpstreamError("Invalid Codeforces users")
+            return bool(users)
         except ProfileNotFound:
             return False
+
+    async def standing(self, contest_id: int, handle: str):
+        data = await self._api(
+            "contest.standings", contestId=contest_id, handles=handle, showUnofficial="true"
+        )
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("rows"), list)
+            or not isinstance(data.get("contest"), dict)
+            or data["contest"].get("id") != contest_id
+        ):
+            raise UpstreamError("Invalid Codeforces standings")
+        return data["contest"], data["rows"]
+
+    async def rating_field(self, contest):
+        cid = contest["id"]
+        if contest["phase"] == "FINISHED":
+            changes = await self._api("contest.ratingChanges", contestId=cid)
+            if changes:
+                return await asyncio.to_thread(RatingField.finished, cid, changes)
+            if time() - contest["startTimeSeconds"] - contest["durationSeconds"] > 3 * 86400:
+                return None
+        if contest["phase"] == "BEFORE" or any(
+            hint in contest["name"].casefold() for hint in ("unrated", "fools", "marathon", "teams")
+        ):
+            return None
+        data = await self._api("contest.standings", contestId=cid, count=MAX_PLAYERS + 1)
+        if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
+            raise UpstreamError("Invalid Codeforces standings")
+        if not 2 <= len(data["rows"]) <= MAX_PLAYERS:
+            return None
+        ratings = await self._api("user.ratedList", activeOnly="false", contestId=cid)
+        return await asyncio.to_thread(RatingField.live, contest, data["rows"], ratings)
 
     async def get_user_rating(self, handle: str) -> int | None:
         """Fetch user's current rating."""
@@ -141,7 +178,7 @@ class CodeforcesClient(ProfileClient):
 
     async def get_user_submissions(self, handle: str, count: int = 5) -> list[dict]:
         """Fetch latest submissions for a user."""
-        return await self._api("user.status", handle=handle, _from_=1, count=count)
+        return await self._api("user.status", handle=handle, count=count, **{"from": 1})
 
     def __init__(self, *args, interval=2.1, **kwargs):
         super().__init__(*args, **kwargs)

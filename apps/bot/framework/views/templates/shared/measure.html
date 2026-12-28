@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <style>
+    {% include "shared/base.css" %}
+    {% if stylesheet %}{% include stylesheet %}{% endif %}
+  </style>
+</head>
+<body>
+  <main style="overflow-wrap:anywhere">{% for block in blocks %}{{ block }}{% endfor %}</main>
+</body>
+</html>

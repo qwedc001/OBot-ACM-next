@@ -15,6 +15,19 @@ async def supported_message(bot: Bot, event: Event) -> bool:
     return event.get_type() == "message" and supports_bot(bot)
 
 
+def _single_path(result) -> bool:
+    """Alconna allows sibling subcommands; OBot executes just one action per message."""
+    # A root positional query and a child action would compete for the same
+    # event. Alconna includes empty defaults even when only the child was used.
+    if result.subcommands and any(value not in (None, "", ()) for value in result.main_args.values()):
+        return False
+    while result.subcommands:
+        if len(result.subcommands) != 1:
+            return False
+        result = next(iter(result.subcommands.values()))
+    return True
+
+
 def command(spec: CommandSpec, **kwargs) -> type[Matcher]:
     """Register help once and return a native matcher with unchanged options."""
     catalog.register(spec)
@@ -29,7 +42,7 @@ def command(spec: CommandSpec, **kwargs) -> type[Matcher]:
     return matcher
 
 
-def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs):
+def template_command(spec: CommandSpec, *patterns, compact_aliases=(), alias_arguments=None, **kwargs):
     """Use Alconna's declarative grammar, assignments and native injection."""
     from nonebot import require
 
@@ -44,6 +57,9 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs)
         raise ValueError("Template commands require ordinary command mode")
     if not set(compact_aliases) <= set(spec.aliases):
         raise ValueError("Compact aliases must be declared in the command spec")
+    alias_arguments = alias_arguments or {}
+    if not set(alias_arguments) <= set(spec.aliases):
+        raise ValueError("Shortcuts must be declared in the command spec")
     catalog.register(spec)
     namespace = Namespace(f"OBot_{spec.id}", disable_builtin_options={"help", "shortcut", "completion"})
     config.namespaces[namespace.name] = namespace
@@ -67,11 +83,13 @@ def template_command(spec: CommandSpec, *patterns, compact_aliases=(), **kwargs)
     # Only opted-in shortcuts accept attached arguments; canonical commands and
     # English aliases retain word boundaries. Register longer aliases first.
     for alias in sorted(spec.aliases, key=len, reverse=True):
-        matcher.shortcut(alias, prefix=True, compact=alias in compact_aliases)
+        matcher.shortcut(
+            alias, prefix=True, compact=alias in compact_aliases, arguments=alias_arguments.get(alias)
+        )
 
     @matcher.handle()
     async def invalid_arguments(event: Event, result: CommandResult, reply: Reply):
-        if not result.result.matched:
+        if not result.result.matched or not _single_path(result.result):
             text = event.get_plaintext()
             suggestion = suggest_subcommand(matcher.command(), result.result, text, spec, catalog.separator)
             prefix = next(

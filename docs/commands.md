@@ -60,11 +60,12 @@ Service 不接收整条指令字符串，不解析 `/help text` 或 `board bind`
 ## 当前模块
 
 - contests：近日列表、recent、today、detail 各有独立 handler；中文今日比赛别名入口复用同一个列表发送流程。
-- board：bind、confirm、unbind、list、version、push.on、push.off、push.status、push.test、starred、today、yesterday、history、verdict、user.id、user.name 各有独立 handler。
+- board：bind、confirm、unbind、list、version、push.on、push.off、push.status、push.test、starred、today、yesterday、history、verdict、rank、user.id、user.name 各有独立 handler。
+- oier：原生多值参数接收 1–3 个姓名（多词姓名用引号）；训练题数排名另有 `/题数排名` 独立入口，复用 `/board rank` 发送流程。
 - debug：根帮助、markdown、button 独立。
 - help：默认图片、text、render 独立；显示参数不再在 HelpService 中解析。
 - maintenance：ping、whoami、whoisthis、status 各自 `$main`。
-- fun：hitokoto 的 `$main`；后续功能各自声明语法与 handler。
+- fun 目录中的[日常工具](fun.md)支持一言、选择、打乱、答案之书和固定问候。`rand` 的 num、seq、word、cf 和 atc 各有独立 handler。
 
 低层 `command` 仅保留 NoneBot 原生 command/prefix/keyword 注册，用于原生控制流和集成验证；业务模块统一采用 `template_command`。两者共用相同的 CommandSpec、权限、上下文和耗时记录，不引入另一套调度器。
 提及用户参数使用原生 Event，经 `Platform.mentioned_users` 转成通用身份对象；不要把昵称或显示 ID 当作稳定身份。whoisthis 使用独立 `$main` handler 读取提及目标，无提及时尝试 `Platform.reply_author` 返回的原生引用作者。缺少稳定身份时返回明确提示，不修改现有 TextCommandSource，也不把适配器消息类型引入通用 Plugin。
