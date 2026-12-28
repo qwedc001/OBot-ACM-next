@@ -49,12 +49,12 @@ def test_sessions_isolate_private_users_apps_groups_and_expire_after_valid_move(
 def test_channels_with_matching_local_ids_do_not_expose_another_guilds_code(games):
     first = replace(A, scene=SceneRef("qq", "app", SceneKind.CHANNEL, "channel", "guild-a"))
     second = replace(first, actor=ROOT, scene=replace(first.scene, guild_id="guild-b"))
-    turn = games.start_code(first)
+    games.start_code(first)
     assert "没有进行" in games.stop_code(second).caption
     assert games.codes.get(first) and not games.codes.get(second)
-    lock = games.delivery(first, turn)
-    assert lock is not games.delivery(second, turn)
-    assert lock is games.delivery(replace(first, actor=ROOT), turn)
+    lock = games.delivery(first, "1a2b")
+    assert lock is not games.delivery(second, "1a2b")
+    assert lock is games.delivery(replace(first, actor=ROOT), "1a2b")
 
 
 def test_interval_repeated_start_limits_and_exact_win(games):
@@ -163,20 +163,22 @@ async def test_pending_picture_is_local_and_cancellation_releases_delivery(games
     turn = games.start_code(A)
 
     async def draw():
-        async with games.delivery(A, turn):
+        async with games.delivery(A, "1a2b"):
             await games.present(A, turn, images=True)
 
     task = asyncio.create_task(draw())
     await started.wait()
-    assert games.delivery(A, turn).locked()
-    async with games.delivery(B, games.start_code(B)):
+    assert games.delivery(A, "1a2b").locked()
+    games.start_code(B)
+    async with games.delivery(B, "1a2b"):
         assert games.codes.get(B)
-    async with games.delivery(A, games.start_garden(A)):
+    games.start_garden(A)
+    async with games.delivery(A, "tt"):
         assert games.gardens.get(A)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert not games.delivery(A, turn).locked()
+    assert not games.delivery(A, "1a2b").locked()
     games.renderer.render.side_effect = QueueFull()
     field = games.show_garden(A)
     fallback = await games.present(A, field, images=True)

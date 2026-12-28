@@ -1,6 +1,6 @@
 """Public turn-based games in the current conversation."""
 
-from arclet.alconna import Args, Arparma, ArparmaBehavior, Subcommand
+from arclet.alconna import Args, Subcommand
 from nonebot.adapters import Bot
 from nonebot.plugin import PluginMetadata
 
@@ -18,15 +18,6 @@ __plugin_meta__ = PluginMetadata(
 catalog.register_directory(CommandDirectory(("game",), "互动游戏"))
 
 
-class SingleTurn(ArparmaBehavior):
-    def operate(self, interface: Arparma):
-        if len(interface.subcommands) > 1 or (interface.subcommands and interface.main_args):
-            interface.behave_fail("每条消息只能操作一次。")
-
-
-_single_turn = SingleTurn()
-
-
 def game(name, aliases, summary, usage, examples, *patterns):
     return template_command(
         CommandSpec(
@@ -39,7 +30,6 @@ def game(name, aliases, summary, usage, examples, *patterns):
             usage=usage,
             examples=examples,
         ),
-        _single_turn,
         *patterns,
         Subcommand("stop", alias=("end", "finish", "结束")),
         priority=10,
@@ -75,40 +65,42 @@ garden = game(
 )
 
 
-async def send_board(bot, context, reply, games, turn):
-    async with games.delivery(context, turn):
+async def send_turn(bot, context, reply, games, game, turn):
+    async with games.delivery(context, game):
         message = await games.present(context, turn, images=reply.supports(bot.adapter.get_name(), Image))
         await reply.finish(message)
 
 
 @interval.assign("number")
-async def guess_interval(context: CommandContext, services: BotServices, reply: Reply, number: str):
-    await reply.finish(services.games.guess_interval(context, int(number)).caption)
+async def guess_interval(bot: Bot, context: CommandContext, services: BotServices, reply: Reply, number: str):
+    await send_turn(
+        bot, context, reply, services.games, "guess", services.games.guess_interval(context, int(number))
+    )
 
 
 @interval.assign("$main")
-async def start_interval(context: CommandContext, services: BotServices, reply: Reply):
-    await reply.finish(services.games.start_interval(context).caption)
+async def start_interval(bot: Bot, context: CommandContext, services: BotServices, reply: Reply):
+    await send_turn(bot, context, reply, services.games, "guess", services.games.start_interval(context))
 
 
 @interval.assign("stop")
-async def stop_interval(context: CommandContext, services: BotServices, reply: Reply):
-    await reply.finish(services.games.stop_interval(context).caption)
+async def stop_interval(bot: Bot, context: CommandContext, services: BotServices, reply: Reply):
+    await send_turn(bot, context, reply, services.games, "guess", services.games.stop_interval(context))
 
 
 @code.assign("digits")
 async def guess_code(bot: Bot, context: CommandContext, services: BotServices, reply: Reply, digits: str):
-    await send_board(bot, context, reply, services.games, services.games.guess_code(context, digits))
+    await send_turn(bot, context, reply, services.games, "1a2b", services.games.guess_code(context, digits))
 
 
 @code.assign("$main")
 async def start_code(bot: Bot, context: CommandContext, services: BotServices, reply: Reply):
-    await send_board(bot, context, reply, services.games, services.games.start_code(context))
+    await send_turn(bot, context, reply, services.games, "1a2b", services.games.start_code(context))
 
 
 @code.assign("stop")
 async def stop_code(bot: Bot, context: CommandContext, services: BotServices, reply: Reply):
-    await send_board(bot, context, reply, services.games, services.games.stop_code(context))
+    await send_turn(bot, context, reply, services.games, "1a2b", services.games.stop_code(context))
 
 
 @garden.assign("column")
@@ -116,26 +108,28 @@ async def plant(
     bot: Bot, context: CommandContext, services: BotServices, reply: Reply, first: str, column: str
 ):
     turn = services.games.plant(context, int(first), int(column))
-    await send_board(bot, context, reply, services.games, turn)
+    await send_turn(bot, context, reply, services.games, "tt", turn)
 
 
 @garden.assign("$main")
 async def start_garden(
     bot: Bot, context: CommandContext, services: BotServices, reply: Reply, first: str = "24"
 ):
-    await send_board(bot, context, reply, services.games, services.games.start_garden(context, int(first)))
+    await send_turn(
+        bot, context, reply, services.games, "tt", services.games.start_garden(context, int(first))
+    )
 
 
 @garden.assign("now")
 async def show_garden(bot: Bot, context: CommandContext, services: BotServices, reply: Reply):
-    await send_board(bot, context, reply, services.games, services.games.show_garden(context))
+    await send_turn(bot, context, reply, services.games, "tt", services.games.show_garden(context))
 
 
 @garden.assign("undo")
 async def undo(bot: Bot, context: CommandContext, services: BotServices, reply: Reply):
-    await send_board(bot, context, reply, services.games, services.games.undo(context))
+    await send_turn(bot, context, reply, services.games, "tt", services.games.undo(context))
 
 
 @garden.assign("stop")
 async def stop_garden(bot: Bot, context: CommandContext, services: BotServices, reply: Reply):
-    await send_board(bot, context, reply, services.games, services.games.stop_garden(context))
+    await send_turn(bot, context, reply, services.games, "tt", services.games.stop_garden(context))

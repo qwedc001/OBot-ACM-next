@@ -8,8 +8,8 @@ from weakref import WeakValueDictionary
 from ..clients.artifacts import ArtifactUnavailable
 from ..clients.jobs import QueueClosed, QueueFull
 from ..clients.renderer import RenderClient
-from ..contracts import RequestContext
-from ..games import Sessions, Turn, inactive, scene_key
+from ..contracts import RequestContext, interaction_key
+from ..games import Sessions, Turn, inactive
 from ..games.garden import Garden
 from ..games.guess import Code, Interval
 from ..messages import Image, Message
@@ -33,10 +33,10 @@ class GamesService(Service):
         self.gardens = Sessions[Garden](clock)
         self._locks = WeakValueDictionary()
 
-    def delivery(self, context: RequestContext, turn: Turn) -> Lock:
-        # Serialize pictures only within one scene and one game. No lock survives
+    def delivery(self, context: RequestContext, game: str) -> Lock:
+        # Serialize all replies in a game, including errors and text-only turns. No lock survives
         # the last waiter; cancellation of a renderer releases it normally.
-        return self._locks.setdefault((scene_key(context), turn.view), Lock())
+        return self._locks.setdefault((interaction_key(context), game), Lock())
 
     async def present(self, context: RequestContext, turn: Turn, *, images: bool) -> str | Message:
         if not turn.model:

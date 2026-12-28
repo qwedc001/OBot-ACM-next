@@ -2,6 +2,7 @@
 
 import asyncio
 import tempfile
+from itertools import count
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -36,11 +37,13 @@ async def main():
         bot = Bot(driver._adapters["QQ"], "app", BotInfo(id="app", secret="synthetic"))
         post = AsyncMock(return_value={"id": "reply"})
 
+        request_ids = count()
+
         async def request(command, group="g", member="a"):
-            before = post.await_count
+            event_id = f"request-{next(request_ids)}"
             event = GroupAtMessageCreateEvent.model_validate(
                 dict(
-                    id=f"request-{before}",
+                    id=event_id,
                     content=command,
                     to_me=True,
                     timestamp="2026-10-12T00:00:00+08:00",
@@ -50,8 +53,41 @@ async def main():
                 )
             )
             await handle_event(bot, event)
-            assert post.await_count == before + 1, command
-            return post.await_args.kwargs["content"]
+            responses = [c.kwargs["content"] for c in post.await_args_list if c.kwargs["msg_id"] == event_id]
+            assert len(responses) == 1, command
+            return responses[0]
+
+        async def verify_turn_order(first, second, game):
+            blocked, queued, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            delivery = services.games.delivery
+
+            async def delay(**kwargs):
+                if not blocked.is_set():
+                    blocked.set()
+                    await release.wait()
+                return {"id": "reply"}
+
+            def observe(ctx, key):
+                if key == game and blocked.is_set():
+                    queued.set()
+                return delivery(ctx, key)
+
+            with patch.object(services.games, "delivery", side_effect=observe):
+                post.side_effect = delay
+                pending = asyncio.create_task(request(first))
+                try:
+                    await asyncio.wait_for(blocked.wait(), 3)
+                    following = asyncio.create_task(request(second, member="b"))
+                    await asyncio.wait_for(queued.wait(), 3)
+                    assert not following.done()
+                    # A different group must remain responsive even for the same game.
+                    await asyncio.wait_for(request(second, group="elsewhere"), 3)
+                    assert not following.done()
+                finally:
+                    release.set()
+                    post.side_effect = None
+                    await pending
+                await asyncio.wait_for(following, 3)
 
         await upgrade()
         await driver._lifespan.startup()
@@ -95,6 +131,11 @@ async def main():
                 assert "不能连续" in await request("/tt undo")
                 assert "游戏结束" in await request("/tt stop")
                 assert "没有进行" in await request("/tt map")
+                await request("/tt 16")
+                await verify_turn_order("/tt stop", "/tt now", "tt")
+                await request("/1a2b")
+                await verify_turn_order("/1a2b stop", "/1a2b 1234", "1a2b")
+                await verify_turn_order("/guess", "/guess stop", "guess")
                 assert not services.telemetry.counts.get("failed", 0)
                 print("games ok")
         finally:
