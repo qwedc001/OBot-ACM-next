@@ -88,6 +88,21 @@ def test_help_parameter_notation_aliases_permissions_and_injection():
     assert "{{ unsafe }}" in block.text_content()
 
 
+def test_help_keeps_the_active_prefix_on_usage_aliases_and_fallback():
+    command = layout_model((1,))["groups"][0]["commands"][0]
+    command.update(prefix="!", name="cf", aliases=["用户"], usage="!cf；!cf bind <账号>")
+    block = html.fromstring(command_block(command))
+    assert [row[0].text for row in block.xpath("//div[@class='usage']")] == ["!cf", "!cf bind"]
+    assert "别名：!用户" in block.text_content()
+    command.update(prefix="+", usage="")
+    block = html.fromstring(command_block(command))
+    assert block.xpath("//div[@class='usage']/span/text()") == ["+cf"]
+    command["mode"] = "keyword"
+    block = html.fromstring(command_block(command))
+    assert block.xpath("//div[@class='usage']/span/text()") == ["cf"]
+    assert "别名：用户" in block.text_content()
+
+
 def test_help_long_enum_wraps_between_choices_without_losing_separators():
     command = layout_model((1,))["groups"][0]["commands"][0]
     command["usage"] = "/fun.mc.gamemode survival|creative|adventure|spectator"

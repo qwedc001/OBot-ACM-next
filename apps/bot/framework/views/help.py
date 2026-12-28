@@ -14,7 +14,7 @@ CATEGORY_GAP = 136
 ITEM_GAP = 64
 HEADER_GAP = 48
 TIPS = "实线参数必填，虚线参数选填"
-USAGE_BREAK = re.compile(r"[\r\n]+|(?:[；;]|或)\s*(?=/)|\s+(?=/[\w.]+(?:\s|$))")
+USAGE_BREAK = r"[\r\n]+|(?:[；;]|或)\s*(?={prefix})|\s+(?={prefix}[\w.]+(?:\s|$))"
 PARAM = {"<": "param required", "[": "param optional"}
 STYLE = "help/book.css"
 
@@ -50,7 +50,8 @@ def usage_parts(usage):
 
 
 def command_block(command):
-    prefix = "" if command["mode"] == "keyword" else "/"
+    prefix = "" if command["mode"] == "keyword" else command.get("prefix", "/")
+    breaks = USAGE_BREAK.format(prefix=re.escape(prefix)) if prefix else r"[\r\n]+"
     usage = command["usage"] or prefix + command["name"]
     lines = [command["summary"]]
     if command["aliases"]:
@@ -59,7 +60,7 @@ def command_block(command):
         lines.append("示例：" + "；".join(command["examples"]))
     return view(
         "help/command.html",
-        usages=[usage_parts(line) for line in USAGE_BREAK.split(usage) if line.strip()],
+        usages=[usage_parts(line) for line in re.split(breaks, usage) if line.strip()],
         permission={"superuser": "超管", "group_admin": "群管"}.get(command.get("permission")),
         lines=lines,
     )
