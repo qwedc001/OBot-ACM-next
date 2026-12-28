@@ -1,0 +1,12 @@
+body { background: #000; }
+article { background: #343434; }
+h1 { margin: 0 0 4px; }
+.score { color: #ffffff88; font-size: 28px; font-weight: 900; }
+.labels { margin: 64px 0 12px; display: flex; justify-content: space-between; font-size: 22px; }
+.labels span { text-align: center; flex: 1; }
+h2 { margin: 64px 0 36px; font-size: 36px; color: #ffffffe4; }
+.rotations { display: flex; justify-content: space-between; }
+.rotations p, .rule { font-size: 24px; font-weight: 700; color: #ffffff9c; margin-top: 16px; }
+.rotations p { text-align: center; }
+.controls { font-size: 26px; margin-top: 44px; }
+footer { margin-top: 32px; }

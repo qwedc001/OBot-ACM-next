@@ -96,3 +96,9 @@ class RequestContext:
     command_allowed: Callable[[CommandSpec], Awaitable[bool]] | None = field(
         default=None, repr=False, compare=False
     )
+
+
+def interaction_key(context: RequestContext) -> tuple[SceneRef, str]:
+    """Share state inside a room, but isolate actors even on guild-wide direct message channels."""
+    shared = context.scene.kind in {SceneKind.GROUP, SceneKind.CHANNEL}
+    return context.scene, "" if shared else context.actor.identity_key

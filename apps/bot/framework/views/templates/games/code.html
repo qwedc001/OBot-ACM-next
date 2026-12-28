@@ -1,0 +1,35 @@
+{% macro digits(value) %}
+  <div class="digits">{% for digit in value %}<b>{{ digit }}</b>{% endfor %}</div>
+{% endmacro %}
+<header>
+  <h1>1A2B</h1>
+  <b class="status"><span class="dot {{ 'won' if won else 'ended' if answer else 'playing' }}"></span>
+    {{ "猜中了" if won else "已结束" if answer else "进行中" }}
+  </b>
+</header>
+<p class="intro">{% if answer %}{{ "恭喜你猜中了答案" if won else "游戏已结束" }}，本轮共猜 {{ trials }} 次{% else %}目标为 {{ length }} 位数 · 已猜 {{ trials }} 次{% endif %}</p>
+{% if answer %}
+<section>
+  <div class="caption"><b>本轮答案</b><span class="{{ 'gold' if won else '' }}">{{ "恭喜猜中！" if won else "游戏已终止" }}</span></div>
+  <div class="panel answer {{ 'winning' if won else '' }}">{{ digits(answer) }}</div>
+</section>
+{% endif %}
+<section>
+  <div class="caption">
+    <b>猜测历史</b>
+    <span>共 {{ trials }} 次{% if first > 1 %} · 仅显示最近 {{ history | length }} 次{% endif %}</span>
+  </div>
+  {% for guess, a, b in history %}
+    <div class="panel row{% if loop.last %} {{ 'winning' if won else 'latest' }}{% endif %}">
+      <b class="index">{{ "%02d" | format(first + loop.index0) }}</b>
+      {{ digits(guess) }}
+      <div class="result"><b class="a">{{ a }}A</b><b class="b">{{ b }}B</b></div>
+    </div>
+  {% else %}
+    <div class="panel empty">
+      <b>{{ "本轮没有猜测记录" if answer else "还没有猜测记录" }}</b>
+      <p>{{ "发送 /1a2b 开始新一轮" if answer else "发送 /1a2b 数字 开始游戏" }}</p>
+    </div>
+  {% endfor %}
+</section>
+<p class="rule">xAyB：A 表示数字与位置都正确，B 表示数字正确但位置不对</p>
