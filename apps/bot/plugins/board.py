@@ -11,8 +11,8 @@ from nonebot.plugin import PluginMetadata
 from framework.board import BoardError
 from framework.catalog import CommandDirectory, CommandSpec, catalog
 from framework.clients.jobs import QueueClosed, QueueFull
-from framework.contracts import SceneKind
 from framework.integration.command_context import BotServices, CommandContext, Reply
+from framework.integration.command_templates import bare_subcommand
 from framework.integration.commands import template_command
 from framework.integration.peeper_cli import PeeperCLIError
 from framework.integration.platforms import get_platform
@@ -80,6 +80,28 @@ def board_errors(handler):
     return guarded
 
 
+USER_USAGE = (
+    "/board user id <用户ID> [配置名] — 按 ID 查询用户",
+    "/board user name <用户名> [配置名] — 按用户名查询用户",
+)
+PUSH_USAGE = (
+    "/board push <on|off> [配置名] — 开启或关闭每日推送",
+    "/board push status [配置名] — 查看推送与调度状态",
+    "/board push test [配置名] — 测试主动发送昨日榜单",
+)
+
+
+@board.assign("user", additional=bare_subcommand)
+async def handle_board_user_help(reply: Reply):
+    await reply.finish("用法：\n" + "\n".join(USER_USAGE))
+
+
+@board.assign("push", additional=bare_subcommand)
+async def handle_board_push_help(context: CommandContext, services: BotServices, reply: Reply):
+    await services.boards.require_manage(context)
+    await reply.finish("用法：\n" + "\n".join(PUSH_USAGE))
+
+
 @board.assign("$main")
 async def handle_board_help(context: CommandContext, services: BotServices, reply: Reply):
     lines = [
@@ -90,8 +112,7 @@ async def handle_board_help(context: CommandContext, services: BotServices, repl
         "/board yesterday [配置名] — 生成昨日榜单",
         "/board history <日期> [配置名] — 生成往期榜单，日期格式为 YYYY-MM-DD",
         "/board verdict <评测结果> [配置名] — 生成评测榜单，如 WA",
-        "/board user id <用户ID> [配置名] — 按 ID 查询用户",
-        "/board user name <用户名> [配置名] — 按用户名查询用户",
+        *USER_USAGE,
         "/board version — 查看生成器版本",
     ]
     if await services.boards.can_manage(context):
@@ -100,9 +121,7 @@ async def handle_board_help(context: CommandContext, services: BotServices, repl
                 "/board bind <配置名> — 获取一次性绑定链接",
                 "/board confirm <配置名> — 确认群绑定，需由发起人执行",
                 "/board unbind <配置名> — 解除当前对话的榜单绑定",
-                "/board push <on|off> [配置名] — 开启或关闭每日推送",
-                "/board push status [配置名] — 查看推送与调度状态",
-                "/board push test [配置名] — 测试主动发送昨日榜单",
+                *PUSH_USAGE,
                 "/board starred [on|off|toggle] [配置名] — 设置打星用户显示，默认切换",
             )
         )

@@ -177,8 +177,38 @@ def test_search_exact_keys_ambiguous_names_and_typo_candidates():
     assert search_contests((SAMPLE, other), "CF:1") == ((SAMPLE,), False)
     assert len(search_contests((SAMPLE, other), "Example Round")[0]) == 2
     assert search_contests((SAMPLE,), "Exampel Round") == ((SAMPLE,), True)
+    # A supplied key never silently selects a near match from another event.
+    neighbor = replace(SAMPLE, key="cf:20581", abbr="CF2058", name="CF:2058")
+    assert search_contests((neighbor,), "cf:2058") == ((), False)
+    assert search_contests((neighbor,), "CF:20581") == ((neighbor,), False)
     assert not search_contests((SAMPLE,), "无关比赛")[0]
     assert not search_contests((SAMPLE,), "x" * 161)[0]
+
+
+async def test_recent_aliases_select_within_the_list_window_only():
+    second = replace(SAMPLE, start=SAMPLE.start + 600, name="Cup B", key="cf:2", abbr="CF2")
+    first = replace(SAMPLE, name="Cup A")
+    later = replace(SAMPLE, start=NOW + 40 * 86400, name="Cup C", key="cf:3", abbr="CF3")
+    service = ContestsService(None, {}, Mock())
+    service.collect = AsyncMock(return_value=ContestSnapshot((later, second, first), (), NOW))
+    try:
+
+        async def recent(query, position=None):
+            return "".join(
+                await service.detail(context(), query, recent=True, position=position, image_available=False)
+            )
+
+        listing = await recent("Cup")
+        assert "1. Cup A" in listing and "2. Cup B" in listing and "Cup C" not in listing
+        assert "Cup B" in await recent("Cup", 2)
+        for position in (0, 3, 6):
+            assert "序号" in await recent("Cup", position)
+        assert "未找到" in await recent("cf:3")
+        assert "Cup C" in "".join(await service.detail(context(), "cf:3", image_available=False))
+        service.collect.return_value = ContestSnapshot((), (), NOW)
+        assert "未找到" in await recent("Cup", 2)
+    finally:
+        await service.close()
 
 
 async def test_shared_fetch_partial_failure_retry_and_live_manual_reads(web):
