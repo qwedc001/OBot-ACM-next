@@ -53,11 +53,11 @@ async def test_same_names_are_isolated_and_group_admin_cannot_manage_public(web)
     assert own_data != other_data and own_cat.img_key == "group:cats"
     assert (await pick.select(own, "public:cats"))[0].img_key == "public:cats"
     display = {item["img_key"]: item for item in await pick.in_scene(own, chat.categories)}
-    assert display["group:cats"]["command_key"] == "cats"
+    assert display["group:cats"]["command_key"] == "group:cats"
     assert display["group:cats"]["label"] == "本群图库「猫」"
     assert display["public:cats"]["command_key"] == "public:cats"
     assert display["public:cats"]["label"] == "公共图库「猫」"
-    for keyword, label in (("cats", "本群"), ("public:cats", "公共")):
+    for keyword, label in (("group:cats", "本群"), ("public:cats", "公共")):
         with pytest.raises(chat.StoreError, match=label + "图库「猫」"):
             await pick.upload(own, keyword, [])
     with pytest.raises(chat.StoreError, match="类别不存在"):
@@ -85,7 +85,9 @@ async def test_same_names_are_isolated_and_group_admin_cannot_manage_public(web)
     assert (await pick.approve(own, "group"))["approved"] == 0
     assert public.audit_count() == 1
     # Normal group uploads wait for that group's administrators, not another group's.
-    pending = await pick.upload(member, "cats", ["https://gchat.qpic.cn/test"])
+    with pytest.raises(chat.StoreError, match="不唯一"):
+        await pick.upload(member, "cats", ["https://gchat.qpic.cn/test"])
+    pending = await pick.upload(member, "group:cats", ["https://gchat.qpic.cn/test"])
     assert pending["pending"] == 1 and pending["category"] == "本群图库「猫」"
     assert (await pick.approve(other, "group"))["approved"] == 0
     assert (await pick.approve(own, "group"))["approved"] == 1

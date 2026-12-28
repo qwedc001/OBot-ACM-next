@@ -146,8 +146,25 @@ async def main():
                         )
                     ],
                 )
+                second = io.BytesIO()
+                Image.new("RGB", (16, 16), "blue").save(second, "GIF")
+                second_name = hashlib.md5(second.getvalue()).hexdigest() + ".gif"
+                (folder / second_name).write_bytes(second.getvalue())
+                parser = dict(store.load_raw_parser("cats"))
+                parser[second_name] = {"ocr_text": "before 2"}
+                store.save_raw_parser("cats", parser)
+                first_id = store.get_image_stat("cats", name).hash_id
+                second_id = store.get_image_stat("cats", second_name).hash_id
+                assert first_id in await request("/来只cats before")
+                assert first_id in await request("/来只cats before 1")
+                assert second_id in await request("/来只cats before 2")
+                assert second_id in await request('/来只cats "before 2"')
+                assert "超出范围" in await request("/来只cats before 3")
+                assert "搜索结果" in await request('/来只cats "before 3"')
+                assert "编号" in await request("/来只cats before 999")
                 assert "权限" in await request("/建图库 local 本群图片", "member")
-                assert "已创建本群图库" in await request("/建图库 local 本群图片", "admin")
+                created = await request("/建图库 local 本群图片", "admin")
+                assert "已创建本群图库" in created and "/添加 group:local" in created
                 assert "已添加 1" in await request(
                     "/添加来只 group:local",
                     "admin",
@@ -167,13 +184,17 @@ async def main():
                 # namespaces remain optional. Longer aliases must not be eaten
                 # by /添加, /预览, /评论 or /回复.
                 attachment = [dict(content_type="image/gif", url="https://multimedia.nt.qq.com.cn/synthetic")]
+                assert "/添加 group:rand" in await request("/建图库 rand 随机", "admin")
+                assert "不能随机选择" in await request("/添加rand", "admin", attachments=attachment)
+                assert "已添加 1" in await request("/添加 group:rand", "admin", attachments=attachment)
+                assert not store.audit_count()
                 for alias in ("添加", "添加来只"):
                     for key in ("local", "group:local"):
                         for separator in ("", " "):
                             command = f"/{alias}{separator}{key}"
                             missing = await request(command, "member")
                             assert "本群图库「本群图片」" in missing and "未识别到图片" in missing
-                            assert "/添加 local" in missing
+                            assert "/添加 group:local" in missing
                             assert "移动端可长按编辑框进入全屏输入模式以附加图片喵" in missing
                             uploaded = await request(command, "member", attachments=attachment)
                             assert "本群图库「本群图片」" in uploaded and "重复 1" in uploaded

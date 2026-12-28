@@ -19,7 +19,7 @@ from framework.responses import text_chunks
 __plugin_meta__ = PluginMetadata(
     name="PickOne",
     description="随机表情包、预览、上传与互动",
-    usage="/来只 [类别] [关键词]；/预览来只 [类别] [图片ID前缀]；/添加来只 <类别>",
+    usage="/来只 [类别] [关键词 [编号]]；/预览来只 [类别] [图片ID前缀]；/添加来只 <类别>",
     type="application",
 )
 catalog.register_directory(CommandDirectory(("fun", "pickone"), "PickOne 表情包"))
@@ -62,8 +62,8 @@ take = command(
     "按类别随机取图，可用关键词搜索图片描述",
     ("来只", "pickone"),
     Args["category", str, None]["query", MultiVar(str), ()],
-    usage="[类别] [关键词]",
-    examples=("/take", "/take capoo 开心"),
+    usage="[类别] [关键词 [编号]]",
+    examples=("/take", "/take capoo 开心", "/take capoo 开心 2"),
     compact_aliases=("来只",),
 )
 preview = command(
@@ -161,8 +161,10 @@ async def sheet(context, services, reply, model):
 
 
 async def send_image(context, services, reply, category, query="", prefix=None):
-    cat, stat, data = await services.pickone.select(context, category, query, prefix)
+    cat, stat, data, hint = await services.pickone.select(context, category, query, prefix, with_hint=True)
     info = f"[PickOne] {chat.category_label(cat)}\nID: {stat.hash_id}\n点赞: {stat.likes} · 提起: {stat.pickup_times + 1}"
+    if hint:
+        info += f"\n{hint}"
     if stat.comments:
         info += "\n评论：\n" + "\n".join(f"{index}. {value}" for index, value in enumerate(stat.comments, 1))
     chunks = text_chunks(info)
@@ -189,10 +191,10 @@ async def handle_take(
             context,
             services,
             reply,
-            {"title": "PickOne · 来只什么", "hint": "/来只 类别 [文字] · /预览来只 类别", "items": items},
+            {"title": "PickOne · 来只什么", "hint": "/来只 类别 [关键词 [编号]] · /预览来只 类别", "items": items},
         )
     else:
-        await send_image(context, services, reply, category, " ".join(query))
+        await send_image(context, services, reply, category, query)
 
 
 @preview.assign("$main")
@@ -302,9 +304,9 @@ async def handle_audit(context: CommandContext, services: BotServices, reply: Re
 async def handle_group_create(
     context: CommandContext, services: BotServices, reply: Reply, key: str, title: str
 ):
-    await services.pickone.create_category(context, key, title)
+    key, title = await services.pickone.create_category(context, key, title)
     await reply.finish(
-        f"已创建本群图库「{title}」，发送 /添加{key} 并在同一条消息附图片即可上传，使用 /来只{key} 取图。"
+        f"已创建本群图库「{title}」，发送 /添加 group:{key} 并在同一条消息附图片即可上传，使用 /来只 group:{key} 取图。"
     )
 
 
