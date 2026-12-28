@@ -335,30 +335,10 @@ class CFDuelService(Service):
             and f"{p.get('contestId')}{p.get('index')}" not in excludes
         ]
 
-        # Fallback if too strict: do NOT silently discard tag or rating range!
-        if not candidates:
-            # A concurrent acceptance may have claimed this exact invitation.
-            async with self.session_factory() as session, session.begin():
-                changed = await session.execute(
-                    update(CFDuel)
-                    .where(CFDuel.id == duel_id, CFDuel.status == "pending")
-                    .values(status="canceled")
-                )
-                if changed.rowcount != 1:
-                    return False, "对战状态已发生变化。"
-            reason_parts = []
-            if duel_tag:
-                reason_parts.append(f"标签 [{duel_tag}]")
-            if newer_only:
-                reason_parts.append("比赛编号 ≥ 1000")
-            if duel_rating_range:
-                reason_parts.append(f"难度 [{min_r}-{max_r}]")
-            filter_desc = "及".join(reason_parts) if reason_parts else f"难度 [{min_r}-{max_r}]"
-            return False, f"未找到符合条件（{filter_desc}）且双方未做过的题目，已取消邀请，请更换筛选条件重新发起对战。"
+        chosen = random.choice(candidates) if candidates else None
 
-        chosen = random.choice(candidates)
-
-        # Step 3: Claim duel in a new transaction with unexpired and pending check
+        # A no-match decision also uses both players' histories. Revalidate
+        # both bindings and the invitation before either starting or canceling.
         async with self.session_factory() as session, session.begin():
             existing = await self.get_active_duel_for_user(session, user_id)
             if existing:
@@ -374,21 +354,21 @@ class CFDuelService(Service):
                 return False, "绑定已变更，请重新接受对战。"
 
             claim_now = time.time()
-            claim_stmt = (
-                update(CFDuel)
-                .where(
-                    CFDuel.id == duel_id,
-                    CFDuel.status == "pending",
-                    CFDuel.expires_at > claim_now,
-                )
-                .values(
+            claim_stmt = update(CFDuel).where(
+                CFDuel.id == duel_id,
+                CFDuel.status == "pending",
+                CFDuel.expires_at > claim_now,
+            )
+            if chosen is None:
+                claim_stmt = claim_stmt.values(status="canceled")
+            else:
+                claim_stmt = claim_stmt.values(
                     receiver_id=user_id,
                     receiver_handle=receiver_handle,
                     status="active",
                     problem=chosen,
                     started_at=claim_now,
                 )
-            )
             claimed = await session.execute(claim_stmt)
             if claimed.rowcount != 1:
                 await session.execute(
@@ -397,6 +377,17 @@ class CFDuelService(Service):
                     .values(status="expired")
                 )
                 return False, "该对战请求状态已变更、已超时或已被其他人接受。"
+
+        if chosen is None:
+            reason_parts = []
+            if duel_tag:
+                reason_parts.append(f"标签 [{duel_tag}]")
+            if newer_only:
+                reason_parts.append("比赛编号 ≥ 1000")
+            if duel_rating_range:
+                reason_parts.append(f"难度 [{min_r}-{max_r}]")
+            filter_desc = "及".join(reason_parts) if reason_parts else f"难度 [{min_r}-{max_r}]"
+            return False, f"未找到符合条件（{filter_desc}）且双方未做过的题目，已取消邀请，请更换筛选条件重新发起对战。"
 
         contest_id = chosen.get("contestId")
         index = chosen.get("index")

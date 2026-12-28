@@ -113,7 +113,8 @@ async def test_unbinding_cancels_pending_challenge(database, service, client):
 
 
 @pytest.mark.parametrize("change", ["red", "blue", "expiry"])
-async def test_accept_rechecks_both_accounts_and_timeout(database, service, client, change):
+@pytest.mark.parametrize("available", [True, False])
+async def test_accept_rechecks_both_accounts_and_timeout(database, service, client, change, available):
     code = await challenge(service, database)
 
     async def change_while_fetching(*args):
@@ -124,7 +125,7 @@ async def test_accept_rechecks_both_accounts_and_timeout(database, service, clie
                 await session.execute(
                     update(CFBinding).where(CFBinding.user_id == change).values(handle="New")
                 )
-        return client.get_problemset.return_value
+        return client.get_problemset.return_value if available else []
 
     client.get_problemset.side_effect = change_while_fetching
     assert not (await service.accept(context("blue"), code))[0]
@@ -335,3 +336,63 @@ async def test_missing_page_defers_then_complete_window_finds_earliest_ac(servic
     ok, msg = await service.finish(context("red"))
     assert ok and "Red 胜" in msg and "罚时 1 min" in msg
     await verify_result(database, 0, msg)
+
+
+@pytest.mark.parametrize("change", ["rebind", "busy", "expiry", "claimed", "reopened", "unchanged"])
+async def test_empty_selection_rechecks_the_invitation(database, service, client, change):
+    code = await challenge(service, database)
+    replacement = None
+
+    async def history(handle):
+        # Only the original receiver has seen the single available problem.
+        return {"1200A"} if handle == "Blue" else set()
+
+    async def while_fetching(*_):
+        nonlocal replacement
+        client.get_problemset.side_effect = None
+        if change == "rebind":
+            binding = CFBindingService(database, client)
+            actor = context("blue")
+            assert (await binding.unbind(actor))[0]
+            assert (await binding.start_binding(actor, "NewBlue"))[0]
+            assert (await binding.confirm_binding(actor))[0]
+        elif change == "busy":
+            replacement = await challenge(service, database, "blue")
+        elif change == "expiry":
+            async with database() as session, session.begin():
+                await session.execute(
+                    update(CFDuel).where(CFDuel.pair_code == code).values(expires_at=time.time() - 1)
+                )
+        elif change == "claimed":
+            assert (await service.accept(context("green"), code))[0]
+        elif change == "reopened":
+            assert (await service.giveup(context("red")))[0]
+            replacement = await challenge(service, database)
+        return client.get_problemset.return_value
+
+    client.get_user_submitted_problems.side_effect = history
+    client.get_problemset.side_effect = while_fetching
+    ok, _ = await service.accept(context("blue"), code)
+    assert not ok
+    async with database() as session:
+        duel = await session.scalar(select(CFDuel).where(CFDuel.pair_code == code))
+        expected = {
+            "rebind": "pending",
+            "busy": "pending",
+            "expiry": "expired",
+            "claimed": "active",
+            "reopened": "canceled",
+            "unchanged": "canceled",
+        }[change]
+        assert duel.status == expected
+        assert duel.receiver_id == ("green" if change == "claimed" else None)
+        assert await session.scalar(select(CFUserPtt)) is None
+        if replacement:
+            state = await session.scalar(select(CFDuel.status).where(CFDuel.pair_code == replacement))
+            assert state == "pending"
+
+    if change in {"rebind", "busy"}:
+        next_actor = "blue" if change == "rebind" else "green"
+        assert (await service.accept(context(next_actor), code))[0]
+    if change in {"expiry", "unchanged"}:
+        assert await challenge(service, database) != code
