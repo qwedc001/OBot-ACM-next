@@ -1,35 +1,28 @@
-<div class="stats">
-  <div><p>总分</p><h2>{{ score }}</h2></div>
-  <div><p>已种植</p><h2>{{ moves }} 步</h2></div>
-  <div class="next">
-    <div>
-      <p>{{ "待种植" if piece else "本局" }}</p>
-      <h2>{{ name if piece else "结束" }}</h2>
-    </div>
-    {% if piece %}
-    <div class="preview">
-      {% for row in piece %}
-      <div class="row">
-        {% for cell in row %}<span class="{{ 'bud' if cell == '#' else 'gap' }}"></span>{% endfor %}
-      </div>
+{% macro board(rows, width, preview=false) %}
+  {% set colors = ["#000000", "#ec407a", "#ab47bc", "#7986cb", "#29b6f6", "#4db6ac", "#d4e157"] %}
+  {% set w = rows[0] | length * 29 - 5 %}
+  {% set h = rows | length * 29 - 5 %}
+  <svg width="{{ width }}" height="{{ width if preview else (width * h / w) | int }}" viewBox="0 0 {{ w }} {{ h }}" xmlns="http://www.w3.org/2000/svg">
+    {% for row in rows %}
+      {% set y = loop.index0 %}
+      {% for cell in row %}
+        <rect x="{{ loop.index0 * 29 }}" y="{{ y * 29 }}" width="24" height="24"
+              fill="{{ '#282828' if not cell and (y + loop.index0) % 2 else colors[cell] }}"/>
       {% endfor %}
-    </div>
-    {% endif %}
-  </div>
-</div>
-<div class="field">
-  <div class="row labels">
-    {% for col in range(1, columns + 1) %}<span>{{ col }}</span>{% endfor %}
-  </div>
-  {% for row in field %}
-  <div class="row">
-    {% for cell in row %}<span class="cell c{{ cell }}"></span>{% endfor %}
-  </div>
+    {% endfor %}
+  </svg>
+{% endmacro %}
+<h1>方块花圃</h1>
+<p class="score">当前得分：{{ score }}，列数：{{ columns }}，已种植：{{ moves }} 步{% if not piece %} · 本局结束{% endif %}</p>
+<div class="labels">{% for col in range(1, columns + 1) %}<span>{{ col }}</span>{% endfor %}</div>
+{{ board(field, 916) }}
+{% if piece %}
+<h2>待种植 · {{ name }}</h2>
+<div class="rotations">
+  {% for shape in rotations %}
+    <div>{{ board(shape, 175, true) }}<p>顺时针 {{ loop.index0 }} 次</p></div>
   {% endfor %}
 </div>
-{% if piece %}
-<div class="controls">
-  <b>/tt 旋转次数 起始列</b>
-  <span>{{ "/tt undo 撤销上一步（扣 5 分）" if can_undo else "/tt now 查看花圃" }}</span>
-</div>
+<p class="controls">/tt 旋转次数 起始列　{{ "/tt undo 撤销上一步（扣 5 分）" if can_undo else "/tt now 查看花圃" }}</p>
 {% endif %}
+<p class="rule">顺时针旋转后在指定列最低处种植，凑满 2×2 即可收获。</p>
